@@ -18,11 +18,11 @@ services:
       - key: JWT_SECRET
         generateValue: true
       - key: AI_PROVIDER
-        value: openai
-      - key: OPENAI_API_KEY
+        value: gemini
+      - key: GEMINI_API_KEY
         sync: false
-      - key: OPENAI_MODEL
-        value: gpt-4.1-mini
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
       - key: PUBLIC_URL
         sync: false
       - key: RUN_REMINDERS
