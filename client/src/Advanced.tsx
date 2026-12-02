@@ -1,0 +1,620 @@
+import React, { useEffect, useState } from "react";
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Chip,
+  Divider,
+  MenuItem,
+  Pagination,
+  Paper,
+  Stack,
+  TextField,
+  Typography,
+} from "@mui/material";
+
+type AdvancedProps = {
+  page: string;
+  month: string;
+  api: (path: string, method?: string, body?: unknown) => Promise<any>;
+  refresh: () => void;
+};
+
+function BoxTitle({
+  title,
+  description,
+}: {
+  title: string;
+  description?: string;
+}) {
+  return (
+    <Box>
+      <Typography variant="h6">{title}</Typography>
+      {description && (
+        <Typography variant="body2" color="text.secondary">
+          {description}
+        </Typography>
+      )}
+    </Box>
+  );
+}
+
+function Section({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <Card>
+      <CardContent>
+        <Stack spacing={2}>
+          <BoxTitle title={title} description={description} />
+          {children}
+        </Stack>
+      </CardContent>
+    </Card>
+  );
+}
+
+function inlineAssistantText(value: string) {
+  return value.split(/(\*\*[^*]+\*\*)/g).map((part, index) => {
+    if (part.startsWith("**") && part.endsWith("**")) {
+      return (
+        <Box component="strong" key={index} sx={{ fontWeight: 800, color: "primary.dark" }}>
+          {part.slice(2, -2)}
+        </Box>
+      );
+    }
+    return part.replace(/\*([^*]+)\*/g, "$1");
+  });
+}
+
+function AssistantResponse({ text }: { text: string }) {
+  const displayText = text.replace(/\$(?=\s*[\d,])/g, "₹");
+  return (
+    <Paper
+      variant="outlined"
+      sx={{
+        p: { xs: 2, sm: 3 },
+        bgcolor: "#fbfefd",
+        borderColor: "#cfe5df",
+        boxShadow: "0 10px 28px rgba(23,107,96,.08)",
+      }}
+    >
+      <Stack spacing={1.25}>
+        {displayText.split(/\r?\n/).map((line, index) => {
+          const value = line.trim();
+          if (!value) return <Box key={index} sx={{ height: 4 }} />;
+          const heading = value.match(/^#{1,6}\s+(.+)/);
+          if (heading) {
+            return (
+              <Typography key={index} variant="h6" sx={{ mt: index ? 1 : 0, color: "primary.dark" }}>
+                {inlineAssistantText(heading[1])}
+              </Typography>
+            );
+          }
+          const numbered = value.match(/^(\d+)\.\s+(.+)/);
+          if (numbered) {
+            return (
+              <Stack key={index} direction="row" spacing={1.25} alignItems="flex-start">
+                <Chip label={numbered[1]} size="small" color="primary" sx={{ minWidth: 28, fontWeight: 800 }} />
+                <Typography sx={{ lineHeight: 1.7, flex: 1 }}>{inlineAssistantText(numbered[2])}</Typography>
+              </Stack>
+            );
+          }
+          const bullet = value.match(/^[-*]\s+(.+)/);
+          if (bullet) {
+            return (
+              <Stack key={index} direction="row" spacing={1.25} alignItems="flex-start" sx={{ pl: 1 }}>
+                <Box component="span" sx={{ color: "secondary.main", fontSize: 20, lineHeight: 1.35 }}>•</Box>
+                <Typography sx={{ lineHeight: 1.7, flex: 1 }}>{inlineAssistantText(bullet[1])}</Typography>
+              </Stack>
+            );
+          }
+          return (
+            <Typography key={index} sx={{ lineHeight: 1.75, color: "text.primary" }}>
+              {inlineAssistantText(value)}
+            </Typography>
+          );
+        })}
+      </Stack>
+    </Paper>
+  );
+}
+
+export function Advanced({ page, month, api, refresh }: AdvancedProps) {
+  const [cards, setCards] = useState<any[]>([]);
+  const [bills, setBills] = useState<any[]>([]);
+  const [reminders, setReminders] = useState<any[]>([]);
+  const [billPage, setBillPage] = useState(1);
+  const [reminderPage, setReminderPage] = useState(1);
+  const [label, setLabel] = useState("");
+  const [closing, setClosing] = useState("20");
+  const [due, setDue] = useState("5");
+  const [card, setCard] = useState("");
+  const [total, setTotal] = useState("");
+  const [minimum, setMinimum] = useState("");
+  const [date, setDate] = useState(month + "-01");
+  const [payment, setPayment] = useState("");
+  const [bill, setBill] = useState("");
+  const [rows, setRows] = useState<any[]>([]);
+  const [importPage, setImportPage] = useState(1);
+  const [question, setQuestion] = useState("");
+  const [answer, setAnswer] = useState("");
+  const [consent, setConsent] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const load = async () => {
+    if (page === "Billing cycles") {
+      setCards(await api("/cards"));
+      setBills(await api("/bills"));
+    }
+    if (page === "Reminders") setReminders(await api("/reminders"));
+  };
+  useEffect(() => {
+    load().catch((e) => setError(e.message));
+  }, [page]);
+  const run = async (operation: () => Promise<any>) => {
+    try {
+      setError("");
+      setMessage("");
+      await operation();
+      await load();
+      refresh();
+      setMessage("Saved successfully");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const importPageSize = 50;
+  const listPageSize = 5;
+  const visibleRows = rows.slice(
+    (importPage - 1) * importPageSize,
+    importPage * importPageSize,
+  );
+  const visibleBills = bills.slice(
+    (billPage - 1) * listPageSize,
+    billPage * listPageSize,
+  );
+  const visibleReminders = reminders.slice(
+    (reminderPage - 1) * listPageSize,
+    reminderPage * listPageSize,
+  );
+  const updateRow = (index: number, changes: Record<string, unknown>) =>
+    setRows(
+      rows.map((item, i) => (i === index ? { ...item, ...changes } : item)),
+    );
+
+  return (
+    <Stack spacing={2.5}>
+      {error && (
+        <Alert severity="error" onClose={() => setError("")}>
+          {error}
+        </Alert>
+      )}
+      {message && <Alert severity="success">{message}</Alert>}
+      {page === "Billing cycles" && (
+        <>
+          <Section
+            title="Add credit card cycle"
+            description="Set the statement closing and payment due dates for a card."
+          >
+            <TextField
+              label="Card name"
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+            />
+            <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
+              <TextField
+                label="Closing day (1–28)"
+                type="number"
+                value={closing}
+                onChange={(e) => setClosing(e.target.value)}
+              />
+              <TextField
+                label="Due day (1–28)"
+                type="number"
+                value={due}
+                onChange={(e) => setDue(e.target.value)}
+              />
+            </Stack>
+            <Button
+              variant="contained"
+              sx={{ alignSelf: "flex-start" }}
+              onClick={() =>
+                run(() =>
+                  api("/cards", "POST", {
+                    label,
+                    closing_day: Number(closing),
+                    due_day: Number(due),
+                  }),
+                )
+              }
+            >
+              Add card
+            </Button>
+            <Divider />
+            <BoxTitle title={`Record statement for ${month}`} />
+            <TextField
+              select
+              label="Card"
+              value={card}
+              onChange={(e) => setCard(e.target.value)}
+            >
+              {cards.map((c) => (
+                <MenuItem key={c.id} value={c.id}>
+                  {c.label}
+                </MenuItem>
+              ))}
+            </TextField>
+            <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
+              <TextField
+                label="Statement total"
+                type="number"
+                value={total}
+                onChange={(e) => setTotal(e.target.value)}
+              />
+              <TextField
+                label="Minimum due"
+                type="number"
+                value={minimum}
+                onChange={(e) => setMinimum(e.target.value)}
+              />
+            </Stack>
+            <Button
+              variant="contained"
+              sx={{ alignSelf: "flex-start" }}
+              onClick={() =>
+                run(() =>
+                  api("/bills", "POST", {
+                    card_id: card,
+                    month,
+                    total: Number(total),
+                    minimum: Number(minimum),
+                  }),
+                )
+              }
+            >
+              Save statement
+            </Button>
+          </Section>
+          {bills.length > 0 && (
+            <Section
+              title="Statements"
+              description="Review outstanding balances before recording a repayment."
+            >
+              <Stack spacing={1}>
+                {visibleBills.map((b) => (
+                  <Paper key={b.id} variant="outlined" sx={{ p: 2 }}>
+                    <Stack
+                      direction={{ xs: "column", sm: "row" }}
+                      justifyContent="space-between"
+                      spacing={1}
+                    >
+                      <BoxTitle
+                        title={b.label}
+                        description={`Due ${String(b.due).slice(0, 10)}`}
+                      />
+                      <Chip
+                        label={`Outstanding ₹${b.outstanding}`}
+                        color={
+                          Number(b.outstanding) > 0 ? "warning" : "success"
+                        }
+                        size="small"
+                      />
+                    </Stack>
+                    <Typography
+                      variant="body2"
+                      color="text.secondary"
+                      sx={{ mt: 1 }}
+                    >
+                      Total ₹{b.total} · Minimum ₹{b.minimum} · Paid ₹{b.paid}
+                    </Typography>
+                  </Paper>
+                ))}
+              </Stack>
+              <Pagination
+                page={billPage}
+                count={Math.ceil(bills.length / listPageSize)}
+                onChange={(_, value) => setBillPage(value)}
+                sx={{ alignSelf: "center" }}
+              />
+              <Divider />
+              <BoxTitle title="Record repayment" />
+              <TextField
+                select
+                label="Statement to repay"
+                value={bill}
+                onChange={(e) => setBill(e.target.value)}
+              >
+                {bills.map((b) => (
+                  <MenuItem key={b.id} value={b.id}>
+                    {b.label} — {String(b.closing).slice(0, 10)}
+                  </MenuItem>
+                ))}
+              </TextField>
+              <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
+                <TextField
+                  label="Payment date"
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                />
+                <TextField
+                  label="Payment amount"
+                  type="number"
+                  value={payment}
+                  onChange={(e) => setPayment(e.target.value)}
+                />
+              </Stack>
+              <Button
+                variant="contained"
+                sx={{ alignSelf: "flex-start" }}
+                onClick={() =>
+                  run(() =>
+                    api("/bills/" + bill + "/pay", "POST", {
+                      value: Number(payment),
+                      date,
+                    }),
+                  )
+                }
+              >
+                Record repayment
+              </Button>
+            </Section>
+          )}
+        </>
+      )}
+      {page === "Reminders" && (
+        <Section
+          title="Payment reminders"
+          description="Schedule a reminder for an upcoming payment."
+        >
+          <TextField
+            label="Payment reminder"
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+          />
+          <TextField
+            label="Due date"
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+          />
+          <Button
+            variant="contained"
+            sx={{ alignSelf: "flex-start" }}
+            onClick={() =>
+              run(() => api("/reminders", "POST", { label, due: date }))
+            }
+          >
+            Schedule email reminder
+          </Button>
+          {visibleReminders.map((r) => (
+            <Paper key={r.id} variant="outlined" sx={{ p: 1.5 }}>
+              <Stack direction="row" justifyContent="space-between">
+                <Typography>{r.label}</Typography>
+                <Chip
+                  label={r.sent ? "Sent" : "Pending"}
+                  size="small"
+                  color={r.sent ? "success" : "default"}
+                />
+              </Stack>
+              <Typography variant="caption" color="text.secondary">
+                {String(r.due).slice(0, 10)}
+              </Typography>
+            </Paper>
+          ))}
+          {reminders.length > listPageSize && (
+            <Pagination
+              page={reminderPage}
+              count={Math.ceil(reminders.length / listPageSize)}
+              onChange={(_, value) => setReminderPage(value)}
+              sx={{ alignSelf: "center" }}
+            />
+          )}
+        </Section>
+      )}
+      {page === "Statement import" && (
+        <Section
+          title="Import a statement"
+          description="Upload a supported file, review every row, then confirm the import."
+        >
+          <Alert severity="info">
+            Supports ICICI-style XLS/XLSX/CSV and text PDFs with explicit DR/CR
+            rows. Credits are not necessarily income.
+          </Alert>
+          <Button
+            component="label"
+            variant="outlined"
+            sx={{ alignSelf: "flex-start" }}
+          >
+            Choose statement file
+            <input
+              hidden
+              type="file"
+              accept=".pdf,.xlsx,.xls,.csv"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file)
+                  run(async () => {
+                    const form = new FormData();
+                    form.append("file", file);
+                    const response = await fetch("/api/import/preview", {
+                      method: "POST",
+                      body: form,
+                    });
+                    const data = await response.json();
+                    if (!response.ok)
+                      throw Error(data.error || "Import failed");
+                    setRows(data.rows);
+                    setImportPage(1);
+                    if (!data.rows.length)
+                      throw Error("No supported rows found");
+                  });
+              }}
+            />
+          </Button>
+          {rows.length > 0 && (
+            <>
+              <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+                {rows.length} rows ready for review
+              </Typography>
+              <Stack spacing={1}>
+                {visibleRows.map((row, index) => {
+                  const rowIndex = (importPage - 1) * importPageSize + index;
+                  return (
+                    <Paper key={rowIndex} variant="outlined" sx={{ p: 1.5 }}>
+                      <Stack
+                        direction={{ xs: "column", md: "row" }}
+                        spacing={1}
+                      >
+                        <TextField
+                          label="Date"
+                          value={row.date}
+                          onChange={(e) =>
+                            updateRow(rowIndex, { date: e.target.value })
+                          }
+                        />
+                        <TextField
+                          label="Description"
+                          value={row.label}
+                          onChange={(e) =>
+                            updateRow(rowIndex, { label: e.target.value })
+                          }
+                        />
+                        <TextField
+                          label="Amount"
+                          type="number"
+                          value={row.amount}
+                          onChange={(e) =>
+                            updateRow(rowIndex, {
+                              amount: Number(e.target.value),
+                            })
+                          }
+                        />
+                        <TextField
+                          select
+                          label="Type"
+                          value={row.kind}
+                          onChange={(e) =>
+                            updateRow(rowIndex, { kind: e.target.value })
+                          }
+                        >
+                          {[
+                            "income",
+                            "expense",
+                            "repayment",
+                            "borrowing",
+                            "transfer_in",
+                            "transfer_out",
+                            "credit_review",
+                            "refund",
+                          ].map((kind) => (
+                            <MenuItem key={kind} value={kind}>
+                              {kind}
+                            </MenuItem>
+                          ))}
+                        </TextField>
+                        <Button
+                          color="error"
+                          onClick={() => {
+                            setRows(rows.filter((_, i) => i !== rowIndex));
+                            setImportPage(
+                              Math.min(
+                                importPage,
+                                Math.max(
+                                  1,
+                                  Math.ceil((rows.length - 1) / importPageSize),
+                                ),
+                              ),
+                            );
+                          }}
+                        >
+                          Remove
+                        </Button>
+                      </Stack>
+                    </Paper>
+                  );
+                })}
+              </Stack>
+              <Pagination
+                page={importPage}
+                count={Math.ceil(rows.length / importPageSize)}
+                onChange={(_, value) => setImportPage(value)}
+                sx={{ alignSelf: "center" }}
+              />
+              <Button
+                variant="contained"
+                sx={{ alignSelf: "flex-start" }}
+                onClick={() =>
+                  run(async () => {
+                    await api("/import/commit", "POST", { rows });
+                    setRows([]);
+                  })
+                }
+              >
+                Confirm reviewed transactions
+              </Button>
+            </>
+          )}
+        </Section>
+      )}
+      {page === "AI assistant" && (
+        <Section
+          title="AI assistant"
+          description="Ask a question in your own words. The assistant uses your latest six months of category totals by default. No raw statement files are sent."
+        >
+          <Alert severity="info">
+            This is guidance only. It does not make financial decisions or
+            execute transactions.
+          </Alert>
+          <TextField
+            multiline
+            minRows={4}
+            label="Ask about your finances"
+            placeholder="How can I reduce my discretionary spending? Mention a specific month or category when useful."
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+          />
+          <Typography component="label" variant="body2">
+            <input
+              type="checkbox"
+              checked={consent}
+              onChange={(e) => setConsent(e.target.checked)}
+            />{" "}
+            I agree to send six-month category aggregates to the AI provider.
+          </Typography>
+          <Button
+            variant="contained"
+            disabled={!consent || !question.trim()}
+            sx={{ alignSelf: "flex-start" }}
+            onClick={() =>
+              run(async () =>
+                setAnswer(
+                  (
+                    await api("/assistant", "POST", {
+                      question,
+                      consent,
+                    })
+                  ).answer,
+                ),
+              )
+            }
+          >
+            Ask assistant
+          </Button>
+          {answer && (
+            <AssistantResponse text={answer} />
+          )}
+        </Section>
+      )}
+    </Stack>
+  );
+}

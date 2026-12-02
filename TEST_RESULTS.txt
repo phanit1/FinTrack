@@ -1,0 +1,56 @@
+
+> test
+> node --test
+
+TAP version 13
+# Subtest: card payments are separate from spending
+ok 1 - card payments are separate from spending
+  ---
+  duration_ms: 1.186875
+  type: 'test'
+  ...
+# Subtest: bank parser distinguishes credits
+ok 2 - bank parser distinguishes credits
+  ---
+  duration_ms: 0.540026
+  type: 'test'
+  ...
+# Subtest: integer cents aggregation
+ok 3 - integer cents aggregation
+  ---
+  duration_ms: 0.222987
+  type: 'test'
+  ...
+# Subtest: cycle same month
+ok 4 - cycle same month
+  ---
+  duration_ms: 2.015698
+  type: 'test'
+  ...
+# Subtest: cycle year rollover
+ok 5 - cycle year rollover
+  ---
+  duration_ms: 0.213203
+  type: 'test'
+  ...
+# Subtest: statement debit and credit
+ok 6 - statement debit and credit
+  ---
+  duration_ms: 0.517252
+  type: 'test'
+  ...
+# Subtest: reject invalid dates and unknown formats
+ok 7 - reject invalid dates and unknown formats
+  ---
+  duration_ms: 0.189626
+  type: 'test'
+  ...
+1..7
+# tests 7
+# suites 0
+# pass 7
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 60.497474
