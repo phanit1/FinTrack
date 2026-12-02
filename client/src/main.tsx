@@ -9,6 +9,7 @@ import {
   Card,
   CardContent,
   Chip,
+  CircularProgress,
   CssBaseline,
   Dialog,
   DialogActions,
@@ -121,10 +122,17 @@ const money = (n: number) =>
   }).format(n);
 
 async function api(path: string, method = "GET", body?: unknown) {
+  const isFormData = body instanceof FormData;
+  const requestBody =
+    body === undefined
+      ? undefined
+      : body instanceof FormData
+        ? body
+        : JSON.stringify(body);
   const response = await fetch("/api" + path, {
     method,
-    headers: { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: isFormData ? undefined : { "Content-Type": "application/json" },
+    body: requestBody,
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw Error(data.error || "Request failed");
@@ -374,6 +382,14 @@ function App() {
   const [password, setPassword] = useState("");
   const [register, setRegister] = useState(false);
   const [error, setError] = useState("");
+  const [busyRequests, setBusyRequests] = useState(0);
+  const [sessionLoading, setSessionLoading] = useState(true);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [resetLoading, setResetLoading] = useState(false);
+  const [forgotLoading, setForgotLoading] = useState(false);
+  const [saveLoading, setSaveLoading] = useState(false);
+  const [deleteLoading, setDeleteLoading] = useState<string | null>(null);
+  const [authMessage, setAuthMessage] = useState("");
   const [records, setRecords] = useState<Entry[]>([]);
   const [page, setPage] = useState("Dashboard");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -381,22 +397,36 @@ function App() {
   const [recordPage, setRecordPage] = useState(1);
   const [edit, setEdit] = useState<Entry | null>(null);
   const resetToken = new URLSearchParams(location.search).get("reset");
-  const load = () =>
-    api("/records")
-      .then(setRecords)
-      .catch((e) => setError(e.message));
+  const request = async (path: string, method = "GET", body?: unknown) => {
+    setBusyRequests((value) => value + 1);
+    try {
+      return await api(path, method, body);
+    } finally {
+      setBusyRequests((value) => Math.max(0, value - 1));
+    }
+  };
+  const load = async () => {
+    try {
+      setRecords(await request("/records"));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
   useEffect(() => {
-    api("/me")
+    request("/me")
       .then((u) => {
         setUser(u.email);
         load();
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => setSessionLoading(false));
   }, []);
   const login = async () => {
     try {
       setError("");
-      const u = await api(
+      setAuthMessage("");
+      setAuthLoading(true);
+      const u = await request(
         "/auth/" + (register ? "register" : "login"),
         "POST",
         { email, password },
@@ -406,6 +436,8 @@ function App() {
       load();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setAuthLoading(false);
     }
   };
   const filtered = records.filter((r) => r.date.slice(0, 7) === month);
@@ -454,7 +486,9 @@ function App() {
   const save = async () => {
     if (!edit) return;
     try {
-      await api(
+      setSaveLoading(true);
+      setError("");
+      await request(
         "/records" + (edit.id ? "/" + edit.id : ""),
         edit.id ? "PUT" : "POST",
         edit,
@@ -464,8 +498,20 @@ function App() {
       load();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSaveLoading(false);
     }
   };
+
+  if (sessionLoading)
+    return (
+      <Box sx={{ minHeight: "100vh", display: "grid", placeItems: "center", p: 3 }}>
+        <Stack spacing={2} alignItems="center" sx={{ width: "min(100%, 320px)" }}>
+          <Typography fontWeight={800}>Loading your FinTrack workspace…</Typography>
+          <LinearProgress sx={{ width: "100%" }} />
+        </Stack>
+      </Box>
+    );
 
   if (!user)
     return (
@@ -492,7 +538,8 @@ function App() {
                   </Typography>
                 </Box>
               </Stack>
-              {error && <Alert severity="error">{error}</Alert>}
+              {error && <Alert severity="error" onClose={() => setError("")}>{error}</Alert>}
+              {authMessage && <Alert severity="success" onClose={() => setAuthMessage("")}>{authMessage}</Alert>}
               <TextField
                 label="Email address"
                 value={email}
@@ -508,37 +555,55 @@ function App() {
                 <Button
                   onClick={async () => {
                     try {
-                      await api("/password/reset", "POST", {
+                      setResetLoading(true);
+                      setError("");
+                      await request("/password/reset", "POST", {
                         token: resetToken,
                         password,
                       });
                       location.href = "/";
                     } catch (e) {
-                      setError(String(e));
+                      setError(e instanceof Error ? e.message : String(e));
+                    } finally {
+                      setResetLoading(false);
                     }
                   }}
+                  disabled={resetLoading || password.length < 12}
+                  startIcon={resetLoading ? <CircularProgress size={18} color="inherit" /> : undefined}
                 >
-                  Reset password
+                  {resetLoading ? "Resetting…" : "Reset password"}
                 </Button>
               ) : (
                 <Button
                   variant="text"
                   onClick={async () => {
                     try {
-                      await api("/password/forgot", "POST", { email });
-                      setError(
+                      setForgotLoading(true);
+                      setError("");
+                      await request("/password/forgot", "POST", { email });
+                      setAuthMessage(
                         "If the account exists, a reset email will be sent when email is configured.",
                       );
                     } catch (e) {
-                      setError(String(e));
+                      setError(e instanceof Error ? e.message : String(e));
+                    } finally {
+                      setForgotLoading(false);
                     }
                   }}
+                  disabled={forgotLoading || !email.trim()}
+                  startIcon={forgotLoading ? <CircularProgress size={16} color="inherit" /> : undefined}
                 >
-                  Forgot password?
+                  {forgotLoading ? "Sending…" : "Forgot password?"}
                 </Button>
               )}
-              <Button variant="contained" size="large" onClick={login}>
-                {register ? "Create account" : "Sign in"}
+              <Button
+                variant="contained"
+                size="large"
+                onClick={login}
+                disabled={authLoading || !email.trim() || password.length < 12}
+                startIcon={authLoading ? <CircularProgress size={19} color="inherit" /> : undefined}
+              >
+                {authLoading ? "Please wait…" : register ? "Create account" : "Sign in"}
               </Button>
               <Button onClick={() => setRegister(!register)}>
                 {register ? "Already registered? Sign in" : "Create an account"}
@@ -560,6 +625,11 @@ function App() {
         overscrollBehavior: "none",
       }}
     >
+      {busyRequests > 0 && (
+        <LinearProgress
+          sx={{ position: "fixed", top: 0, left: 0, right: 0, zIndex: 2000, height: 3 }}
+        />
+      )}
       <Box
         component="aside"
         sx={{
@@ -606,9 +676,13 @@ function App() {
             "&:hover": { bgcolor: "rgba(233,138,98,.16)", color: "white" },
           }}
           onClick={async () => {
-            await api("/logout", "POST");
-            setUser("");
-            setRecords([]);
+            try {
+              await request("/logout", "POST");
+              setUser("");
+              setRecords([]);
+            } catch (e) {
+              setError(e instanceof Error ? e.message : String(e));
+            }
           }}
         >
           Sign out
@@ -656,10 +730,14 @@ function App() {
           fullWidth
           sx={{ color: "white", justifyContent: "flex-start" }}
           onClick={async () => {
-            await api("/logout", "POST");
-            setUser("");
-            setRecords([]);
-            setMobileMenuOpen(false);
+            try {
+              await request("/logout", "POST");
+              setUser("");
+              setRecords([]);
+              setMobileMenuOpen(false);
+            } catch (e) {
+              setError(e instanceof Error ? e.message : String(e));
+            }
           }}
         >
           Sign out
@@ -739,7 +817,7 @@ function App() {
             key={page}
             page={page}
             month={month}
-            api={api}
+            api={request}
             refresh={load}
           />
         ) : showDashboard ? (
@@ -892,7 +970,15 @@ function App() {
                     </TableRow>
                   </TableHead>
                   <TableBody>
-                    {visibleRecords.map((record) => (
+                    {visibleRecords.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={7}>
+                          <Alert severity="warning">
+                            No records found for this section and month. Add a record or choose another month.
+                          </Alert>
+                        </TableCell>
+                      </TableRow>
+                    ) : visibleRecords.map((record) => (
                       <TableRow key={record.id} hover>
                         <TableCell>{record.date}</TableCell>
                         <TableCell>
@@ -919,16 +1005,21 @@ function App() {
                             <Button
                               size="small"
                               color="error"
+                              disabled={deleteLoading === record.id}
+                              startIcon={deleteLoading === record.id ? <CircularProgress size={15} color="inherit" /> : undefined}
                               onClick={async () => {
                                 if (confirm("Delete this record?"))
                                   try {
-                                    await api(
+                                    setDeleteLoading(record.id || null);
+                                    await request(
                                       "/records/" + record.id,
                                       "DELETE",
                                     );
-                                    load();
+                                    await load();
                                   } catch (e) {
-                                    setError(String(e));
+                                    setError(e instanceof Error ? e.message : String(e));
+                                  } finally {
+                                    setDeleteLoading(null);
                                   }
                               }}
                             >
@@ -1025,8 +1116,13 @@ function App() {
         )}
         <DialogActions>
           <Button onClick={() => setEdit(null)}>Cancel</Button>
-          <Button variant="contained" onClick={save}>
-            Save record
+          <Button
+            variant="contained"
+            onClick={save}
+            disabled={saveLoading}
+            startIcon={saveLoading ? <CircularProgress size={18} color="inherit" /> : undefined}
+          >
+            {saveLoading ? "Saving…" : "Save record"}
           </Button>
         </DialogActions>
       </Dialog>

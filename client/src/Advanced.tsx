@@ -6,7 +6,9 @@ import {
   Card,
   CardContent,
   Chip,
+  CircularProgress,
   Divider,
+  LinearProgress,
   MenuItem,
   Pagination,
   Paper,
@@ -150,18 +152,26 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
   const [consent, setConsent] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [operationLoading, setOperationLoading] = useState(false);
   const load = async () => {
-    if (page === "Billing cycles") {
-      setCards(await api("/cards"));
-      setBills(await api("/bills"));
+    setLoading(true);
+    try {
+      if (page === "Billing cycles") {
+        setCards(await api("/cards"));
+        setBills(await api("/bills"));
+      }
+      if (page === "Reminders") setReminders(await api("/reminders"));
+    } finally {
+      setLoading(false);
     }
-    if (page === "Reminders") setReminders(await api("/reminders"));
   };
   useEffect(() => {
     load().catch((e) => setError(e.message));
   }, [page]);
   const run = async (operation: () => Promise<any>) => {
     try {
+      setOperationLoading(true);
       setError("");
       setMessage("");
       await operation();
@@ -170,6 +180,8 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
       setMessage("Saved successfully");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setOperationLoading(false);
     }
   };
   const importPageSize = 50;
@@ -199,6 +211,7 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
         </Alert>
       )}
       {message && <Alert severity="success">{message}</Alert>}
+      {loading && <LinearProgress aria-label="Loading section" />}
       {page === "Billing cycles" && (
         <>
           <Section
@@ -227,6 +240,8 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
             <Button
               variant="contained"
               sx={{ alignSelf: "flex-start" }}
+              disabled={operationLoading || !label.trim()}
+              startIcon={operationLoading ? <CircularProgress size={18} color="inherit" /> : undefined}
               onClick={() =>
                 run(() =>
                   api("/cards", "POST", {
@@ -237,7 +252,7 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
                 )
               }
             >
-              Add card
+              {operationLoading ? "Adding…" : "Add card"}
             </Button>
             <Divider />
             <BoxTitle title={`Record statement for ${month}`} />
@@ -270,6 +285,8 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
             <Button
               variant="contained"
               sx={{ alignSelf: "flex-start" }}
+              disabled={operationLoading || !card || !total || !minimum}
+              startIcon={operationLoading ? <CircularProgress size={18} color="inherit" /> : undefined}
               onClick={() =>
                 run(() =>
                   api("/bills", "POST", {
@@ -281,9 +298,14 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
                 )
               }
             >
-              Save statement
+              {operationLoading ? "Saving…" : "Save statement"}
             </Button>
           </Section>
+          {!loading && cards.length === 0 && (
+            <Alert severity="warning">
+              Add a credit card cycle before recording a statement.
+            </Alert>
+          )}
           {bills.length > 0 && (
             <Section
               title="Statements"
@@ -356,6 +378,8 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
               <Button
                 variant="contained"
                 sx={{ alignSelf: "flex-start" }}
+                disabled={operationLoading || !bill || !payment || !date}
+                startIcon={operationLoading ? <CircularProgress size={18} color="inherit" /> : undefined}
                 onClick={() =>
                   run(() =>
                     api("/bills/" + bill + "/pay", "POST", {
@@ -365,7 +389,7 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
                   )
                 }
               >
-                Record repayment
+                {operationLoading ? "Recording…" : "Record repayment"}
               </Button>
             </Section>
           )}
@@ -390,12 +414,19 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
           <Button
             variant="contained"
             sx={{ alignSelf: "flex-start" }}
+            disabled={operationLoading || !label.trim() || !date}
+            startIcon={operationLoading ? <CircularProgress size={18} color="inherit" /> : undefined}
             onClick={() =>
               run(() => api("/reminders", "POST", { label, due: date }))
             }
           >
-            Schedule email reminder
+            {operationLoading ? "Scheduling…" : "Schedule email reminder"}
           </Button>
+          {!loading && reminders.length === 0 && (
+            <Alert severity="warning">
+              No reminders are scheduled yet. Email delivery also requires SMTP settings on the server.
+            </Alert>
+          )}
           {visibleReminders.map((r) => (
             <Paper key={r.id} variant="outlined" sx={{ p: 1.5 }}>
               <Stack direction="row" justifyContent="space-between">
@@ -442,22 +473,22 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
               accept=".pdf,.xlsx,.xls,.csv"
               onChange={(e) => {
                 const file = e.target.files?.[0];
-                if (file)
+                if (file) {
+                  if (file.size > 5 * 1024 * 1024) {
+                    setError("Files must be 5 MB or smaller.");
+                    e.target.value = "";
+                    return;
+                  }
                   run(async () => {
                     const form = new FormData();
                     form.append("file", file);
-                    const response = await fetch("/api/import/preview", {
-                      method: "POST",
-                      body: form,
-                    });
-                    const data = await response.json();
-                    if (!response.ok)
-                      throw Error(data.error || "Import failed");
+                    const data = await api("/import/preview", "POST", form);
                     setRows(data.rows);
                     setImportPage(1);
                     if (!data.rows.length)
                       throw Error("No supported rows found");
                   });
+                }
               }}
             />
           </Button>
@@ -553,6 +584,8 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
               <Button
                 variant="contained"
                 sx={{ alignSelf: "flex-start" }}
+                disabled={operationLoading || rows.length === 0}
+                startIcon={operationLoading ? <CircularProgress size={18} color="inherit" /> : undefined}
                 onClick={() =>
                   run(async () => {
                     await api("/import/commit", "POST", { rows });
@@ -560,7 +593,7 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
                   })
                 }
               >
-                Confirm reviewed transactions
+                {operationLoading ? "Importing…" : "Confirm reviewed transactions"}
               </Button>
             </>
           )}
@@ -595,6 +628,7 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
             variant="contained"
             disabled={!consent || !question.trim()}
             sx={{ alignSelf: "flex-start" }}
+            startIcon={operationLoading ? <CircularProgress size={18} color="inherit" /> : undefined}
             onClick={() =>
               run(async () =>
                 setAnswer(
@@ -608,8 +642,13 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
               )
             }
           >
-            Ask assistant
+            {operationLoading ? "Thinking…" : "Ask assistant"}
           </Button>
+          {!consent && (
+            <Alert severity="warning">
+              Confirm consent before sending your six-month category totals to Gemini.
+            </Alert>
+          )}
           {answer && (
             <AssistantResponse text={answer} />
           )}
