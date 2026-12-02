@@ -2,6 +2,7 @@ services:
   - type: web
     name: fintrack
     runtime: node
+    plan: free
     buildCommand: npm ci && npm run build -w client
     startCommand: npm run start -w server
     healthCheckPath: /health
