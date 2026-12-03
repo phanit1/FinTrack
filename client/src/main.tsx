@@ -1,6 +1,7 @@
 import { Advanced } from "./Advanced";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import InfoIcon from "@mui/icons-material/Info";
 import {
   Alert,
   Avatar,
@@ -204,6 +205,26 @@ const theme = createTheme({
           background:
             "radial-gradient(circle at 90% 0%, rgba(62,157,196,.10), transparent 28rem), linear-gradient(135deg,#f5f8f7 0%,#eef7f3 100%)",
         },
+        "*": {
+          scrollbarWidth: "thin",
+          scrollbarColor: "#a9c4bc transparent",
+        },
+        "*::-webkit-scrollbar": {
+          width: "6px",
+          height: "6px",
+        },
+        "*::-webkit-scrollbar-track": {
+          background: "transparent",
+        },
+        "*::-webkit-scrollbar-thumb": {
+          backgroundColor: "#a9c4bc",
+          borderRadius: "999px",
+          border: "1px solid transparent",
+          backgroundClip: "padding-box",
+        },
+        "*::-webkit-scrollbar-thumb:hover": {
+          backgroundColor: "#7fa99d",
+        },
         "::selection": { backgroundColor: "#bfe5dc", color: "#0d4b43" },
       },
     },
@@ -241,6 +262,37 @@ const navGroupIcons: Record<string, string> = {
   Accounts: "04",
   Tools: "05",
 };
+
+const tourSteps = [
+  {
+    title: "Welcome to FinTrack",
+    description: "This short tour explains what each area does so you always know where to record and review your finances.",
+  },
+  {
+    title: "Overview",
+    description: "Dashboard gives you a quick monthly summary. Reports shows spending patterns, category comparisons, and budget progress in more detail.",
+  },
+  {
+    title: "Money",
+    description: "Transactions is for everyday income, expenses, transfers, and repayments. Budgets is for monthly category limits. Income & debt is optional and can stay empty if you only track salary.",
+  },
+  {
+    title: "Planning",
+    description: "Use Billing cycles for credit-card periods, Reminders for upcoming payments, Savings goals for targets, and Insurance for policy details.",
+  },
+  {
+    title: "Accounts",
+    description: "Keep your Credit cards, EMIs, and Bank accounts organized here. These sections help you track account-specific details separately from daily transactions.",
+  },
+  {
+    title: "Tools",
+    description: "Statement import lets you review and add transactions from a file. The assistant can summarize your recent spending and provide general guidance.",
+  },
+  {
+    title: "Avoid duplicate transactions",
+    description: "You can import the same statement again later. FinTrack checks matching transactions and adds only new ones, while showing how many duplicates were skipped.",
+  },
+];
 
 function Navigation({
   page,
@@ -568,6 +620,8 @@ function App() {
   const [records, setRecords] = useState<Entry[]>([]);
   const [page, setPage] = useState("Dashboard");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
+  const [tourStep, setTourStep] = useState(0);
   const [month, setMonth] = useState(today().slice(0, 7));
   const [recordPage, setRecordPage] = useState(1);
   const [edit, setEdit] = useState<Entry | null>(null);
@@ -596,6 +650,16 @@ function App() {
       .catch(() => undefined)
       .finally(() => setSessionLoading(false));
   }, []);
+  useEffect(() => {
+    if (user && localStorage.getItem("fintrack-tour-complete") !== "true") {
+      setTourStep(0);
+      setTourOpen(true);
+    }
+  }, [user]);
+  const closeTour = (completed = false) => {
+    if (completed) localStorage.setItem("fintrack-tour-complete", "true");
+    setTourOpen(false);
+  };
   const login = async () => {
     try {
       setError("");
@@ -978,34 +1042,62 @@ function App() {
               A clear view of your financial picture.
             </Typography>
           </Box>
-          <DatePicker
-            views={["year", "month"]}
-            openTo="month"
-            label="Viewing month"
-            value={dayjs(`${month}-01`)}
-            onChange={(value) => {
-              if (value?.isValid()) setMonth(value.format("YYYY-MM"));
-            }}
-            format="MMMM YYYY"
-            slotProps={{
-              textField: {
-                size: "small",
-                sx: {
-                  width: { xs: "100%", sm: 220 },
-                  "& .MuiOutlinedInput-root": {
-                    borderRadius: 3,
-                    bgcolor: "background.paper",
-                    boxShadow: "0 6px 18px rgba(23,49,46,.08)",
-                    "&:hover": { boxShadow: "0 8px 22px rgba(23,49,46,.14)" },
-                    "&.Mui-focused": {
-                      boxShadow: "0 0 0 3px rgba(23,107,96,.16)",
+          <Stack
+            direction="row"
+            spacing={1}
+            alignItems="center"
+            justifyContent={{ xs: "space-between", sm: "flex-end" }}
+            sx={{ width: { xs: "100%", sm: "auto" } }}
+          >
+            <DatePicker
+              views={["year", "month"]}
+              openTo="month"
+              label="Viewing month"
+              value={dayjs(`${month}-01`)}
+              onChange={(value) => {
+                if (value?.isValid()) setMonth(value.format("YYYY-MM"));
+              }}
+              format="MMMM YYYY"
+              slotProps={{
+                textField: {
+                  size: "small",
+                  sx: {
+                    width: { xs: "calc(100vw - 112px)", sm: 220 },
+                    "& .MuiOutlinedInput-root": {
+                      borderRadius: 3,
+                      bgcolor: "background.paper",
+                      boxShadow: "0 6px 18px rgba(23,49,46,.08)",
+                      "&:hover": { boxShadow: "0 8px 22px rgba(23,49,46,.14)" },
+                      "&.Mui-focused": {
+                        boxShadow: "0 0 0 3px rgba(23,107,96,.16)",
+                      },
                     },
+                    "& input": { fontWeight: 700, color: "primary.dark" },
                   },
-                  "& input": { fontWeight: 700, color: "primary.dark" },
                 },
-              },
-            }}
-          />
+              }}
+            />
+            <IconButton
+              aria-label="Open app tour"
+              title="App tour"
+              onClick={() => {
+                setTourStep(0);
+                setTourOpen(true);
+              }}
+              sx={{
+                flexShrink: 0,
+                width: 40,
+                height: 40,
+                color: "primary.main",
+                bgcolor: "background.paper",
+                border: "1px solid #d8e8e3",
+                boxShadow: "0 6px 18px rgba(23,49,46,.08)",
+                "&:hover": { bgcolor: "#edf7f3", borderColor: "primary.main" },
+              }}
+            >
+              <InfoIcon sx={{ fontSize: 21 }} />
+            </IconButton>
+          </Stack>
         </Stack>
         {error && (
           <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError("")}>
@@ -1379,6 +1471,55 @@ function App() {
             startIcon={saveLoading ? <CircularProgress size={18} color="inherit" /> : undefined}
           >
             {saveLoading ? "Saving…" : "Save record"}
+          </Button>
+        </DialogActions>
+      </Dialog>
+      <Dialog
+        open={tourOpen}
+        onClose={() => closeTour()}
+        fullWidth
+        maxWidth="sm"
+        aria-labelledby="app-tour-title"
+      >
+        <DialogTitle id="app-tour-title" sx={{ pb: 1 }}>
+          {tourSteps[tourStep].title}
+        </DialogTitle>
+        <DialogContent>
+          <Stack spacing={2}>
+            <Typography color="text.secondary">
+              {tourSteps[tourStep].description}
+            </Typography>
+            <Stack direction="row" spacing={0.75} aria-label={`Tour step ${tourStep + 1} of ${tourSteps.length}`}>
+              {tourSteps.map((step, index) => (
+                <Box
+                  key={step.title}
+                  sx={{
+                    height: 5,
+                    flex: 1,
+                    borderRadius: 99,
+                    bgcolor: index === tourStep ? "primary.main" : "#dce9e5",
+                  }}
+                />
+              ))}
+            </Stack>
+            <Typography variant="caption" color="text.secondary">
+              Step {tourStep + 1} of {tourSteps.length}
+            </Typography>
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => closeTour()}>Skip tour</Button>
+          {tourStep > 0 && (
+            <Button onClick={() => setTourStep((step) => step - 1)}>Back</Button>
+          )}
+          <Button
+            variant="contained"
+            onClick={() => {
+              if (tourStep === tourSteps.length - 1) closeTour(true);
+              else setTourStep((step) => step + 1);
+            }}
+          >
+            {tourStep === tourSteps.length - 1 ? "Finish" : "Next"}
           </Button>
         </DialogActions>
       </Dialog>
