@@ -462,9 +462,8 @@ export function advanced(app, db, limit) {
       });
       res.json({ answer });
     } catch (error) {
-      console.error("AI assistant request failed", error?.message || error);
-      const detail = String(error?.message || "Unknown assistant error").slice(0, 240);
-      res.status(error?.status || 502).json({ error: `AI assistant failed: ${detail}` });
+      console.error("AI assistant request failed");
+      res.status(error?.status || 502).json({ error: "Assistant service is unavailable right now. Please try again later." });
     }
   });
 }

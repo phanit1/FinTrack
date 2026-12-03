@@ -627,7 +627,7 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
               checked={consent}
               onChange={(e) => setConsent(e.target.checked)}
             />{" "}
-            I agree to send six-month category aggregates to the AI provider.
+            I agree to send six-month category aggregates for assistant guidance.
           </Typography>
           <Button
             variant="contained"
@@ -651,7 +651,7 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
           </Button>
           {!consent && (
             <Alert severity="warning">
-              Confirm consent before sending your six-month category totals to Gemini.
+              Confirm consent before sending your six-month category totals for assistant guidance.
             </Alert>
           )}
           {answer && (
