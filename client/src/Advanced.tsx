@@ -146,6 +146,7 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
   const [payment, setPayment] = useState("");
   const [bill, setBill] = useState("");
   const [rows, setRows] = useState<any[]>([]);
+  const [importWarning, setImportWarning] = useState("");
   const [importPage, setImportPage] = useState(1);
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState("");
@@ -174,10 +175,10 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
       setOperationLoading(true);
       setError("");
       setMessage("");
-      await operation();
+      const result = await operation();
       await load();
       refresh();
-      setMessage("Saved successfully");
+      setMessage(typeof result === "string" ? result : "Saved successfully");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -459,8 +460,10 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
         >
           <Alert severity="info">
             Supports ICICI-style XLS/XLSX/CSV and text PDFs with explicit DR/CR
-            rows. Credits are not necessarily income.
+            rows. Credits are not necessarily income. Existing transactions with
+            the same date, type, amount and description are skipped automatically.
           </Alert>
+          {importWarning && <Alert severity="warning" onClose={() => setImportWarning("")}>{importWarning}</Alert>}
           <Button
             component="label"
             variant="outlined"
@@ -484,6 +487,7 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
                     form.append("file", file);
                     const data = await api("/import/preview", "POST", form);
                     setRows(data.rows);
+                    setImportWarning(data.warning || "");
                     setImportPage(1);
                     if (!data.rows.length)
                       throw Error("No supported rows found");
@@ -588,8 +592,9 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
                 startIcon={operationLoading ? <CircularProgress size={18} color="inherit" /> : undefined}
                 onClick={() =>
                   run(async () => {
-                    await api("/import/commit", "POST", { rows });
+                    const result = await api("/import/commit", "POST", { rows });
                     setRows([]);
+                    return `Import complete: ${result.inserted} new transaction${result.inserted === 1 ? "" : "s"} added; ${result.skipped} duplicate${result.skipped === 1 ? "" : "s"} skipped.`;
                   })
                 }
               >

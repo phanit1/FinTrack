@@ -44,6 +44,11 @@ import {
 import {
   Bar,
   BarChart,
+  Cell,
+  CartesianGrid,
+  Legend,
+  Pie,
+  PieChart,
   ResponsiveContainer,
   Tooltip as ChartTooltip,
   XAxis,
@@ -270,9 +275,14 @@ function Navigation({
                 letterSpacing: ".02em",
                 textTransform: "none",
                 borderRadius: 2.5,
-                border: isOpen ? "1px solid rgba(255,255,255,.12)" : "1px solid transparent",
-                bgcolor: isOpen ? "rgba(255,255,255,.07)" : "transparent",
-                "&:hover": { bgcolor: "rgba(255,255,255,.1)" },
+                border: isOpen ? "1px solid rgba(255,255,255,.16)" : "1px solid transparent",
+                bgcolor: isOpen ? "rgba(255,255,255,.09)" : "transparent",
+                boxShadow: isOpen ? "0 8px 20px rgba(0,0,0,.12)" : "none",
+                transition: "background .2s ease, border .2s ease, box-shadow .2s ease",
+                "&:hover": {
+                  bgcolor: "rgba(255,255,255,.13)",
+                  borderColor: "rgba(255,255,255,.18)",
+                },
               }}
             >
               <Stack direction="row" spacing={1} alignItems="center">
@@ -320,19 +330,34 @@ function Navigation({
                       onNavigate?.();
                     }}
                     sx={{
-                      minHeight: 36,
-                      borderRadius: 2,
-                      color: "white",
-                      mb: 0.25,
-                      pl: 2.5,
-                      borderLeft: page === item ? "3px solid #e98a62" : "3px solid transparent",
-                      "&.Mui-selected": { bgcolor: "rgba(61,143,130,.75)" },
-                      "&.Mui-selected:hover, &:hover": { bgcolor: "rgba(61,143,130,.9)" },
+                      minHeight: 42,
+                      borderRadius: 2.5,
+                      color: "rgba(255,255,255,.82)",
+                      mb: 0.5,
+                      pl: 2.25,
+                      pr: 1.5,
+                      position: "relative",
+                      border: "1px solid transparent",
+                      transition: "background .2s ease, color .2s ease, border .2s ease",
+                      "&:hover": {
+                        bgcolor: "rgba(255,255,255,.07)",
+                        color: "#fff",
+                      },
+                      "&.Mui-selected": {
+                        bgcolor: "#2f8c80",
+                        background: "#2f8c80",
+                        color: "#fff",
+                        borderColor: "#2f8c80",
+                      },
+                      "&.Mui-selected:hover": {
+                        bgcolor: "#2f8c80",
+                        background: "#2f8c80",
+                      },
                     }}
                   >
                     <ListItemText
                       primary={item}
-                      primaryTypographyProps={{ fontSize: 13, fontWeight: 700 }}
+                      primaryTypographyProps={{ fontSize: 13, fontWeight: page === item ? 850 : 700, letterSpacing: page === item ? ".01em" : 0 }}
                     />
                   </ListItemButton>
                 ))}
@@ -373,6 +398,156 @@ function StatCard({
         </Typography>
       </CardContent>
     </Card>
+  );
+}
+
+type ChartRow = { category: string; limit: number; spent: number };
+
+function ReportsView({
+  month,
+  chart,
+  allocatedIncome,
+  spending,
+  repayments,
+  budget,
+}: {
+  month: string;
+  chart: ChartRow[];
+  allocatedIncome: number;
+  spending: number;
+  repayments: number;
+  budget: number;
+}) {
+  const colors = ["#176b60", "#3e9dc4", "#e98a62", "#7c6bd6", "#d9a441", "#5c8d89"];
+  const ranked = [...chart].sort((a, b) => b.spent - a.spent);
+  const spentCategories = ranked.filter((row) => row.spent > 0);
+  const totalSpent = spentCategories.reduce((sum, row) => sum + row.spent, 0);
+  const remaining = budget - spending;
+
+  return (
+    <Stack spacing={3}>
+      <Card
+        sx={{
+          overflow: "hidden",
+          color: "white",
+          background: "linear-gradient(120deg,#123e39 0%,#176b60 58%,#3e9dc4 100%)",
+          position: "relative",
+        }}
+      >
+        <CardContent sx={{ p: { xs: 3, md: 4 } }}>
+          <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" spacing={2}>
+            <Box>
+              <Chip label="MONTHLY INTELLIGENCE" size="small" sx={{ mb: 1.5, color: "white", bgcolor: "rgba(255,255,255,.16)" }} />
+              <Typography variant="h4" sx={{ color: "white", mb: 0.75 }}>Your money, decoded.</Typography>
+              <Typography sx={{ color: "rgba(255,255,255,.78)" }}>
+                A focused report for {dayjs(`${month}-01`).format("MMMM YYYY")} with the patterns behind your cash flow.
+              </Typography>
+            </Box>
+            <Box sx={{ minWidth: { sm: 190 }, alignSelf: { sm: "center" }, textAlign: { sm: "right" } }}>
+              <Typography variant="body2" sx={{ color: "rgba(255,255,255,.7)" }}>Available income</Typography>
+              <Typography variant="h4" sx={{ color: "white" }}>{money(allocatedIncome)}</Typography>
+              <Typography variant="body2" sx={{ color: "rgba(255,255,255,.72)" }}>{spentCategories.length} active spending categories</Typography>
+            </Box>
+          </Stack>
+        </CardContent>
+      </Card>
+
+      <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))", gap: 2 }}>
+        {[
+          ["Total spending", spending, "#fff2ed"],
+          ["Card repayments", repayments, "#eef5ff"],
+          ["Budget remaining", remaining, remaining < 0 ? "#fff0f0" : "#edf8f2"],
+        ].map(([label, value, background]) => (
+          <Card key={String(label)} sx={{ background, border: "none", boxShadow: "0 14px 30px rgba(23,49,46,.08)" }}>
+            <CardContent>
+              <Typography variant="body2" color="text.secondary">{String(label)}</Typography>
+              <Typography variant="h5" sx={{ mt: 1, fontWeight: 850 }}>{money(Number(value))}</Typography>
+            </CardContent>
+          </Card>
+        ))}
+      </Box>
+
+      <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "0.9fr 1.4fr" }, gap: 2 }}>
+        <Card>
+          <CardContent>
+            <Typography variant="h6">Where your money went</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+              Spending mix by category
+            </Typography>
+            {spentCategories.length ? (
+              <ResponsiveContainer width="100%" height={330}>
+                <PieChart>
+                  <Pie data={spentCategories} dataKey="spent" nameKey="category" innerRadius={74} outerRadius={112} paddingAngle={3}>
+                    {spentCategories.map((row, index) => <Cell key={row.category} fill={colors[index % colors.length]} />)}
+                  </Pie>
+                  <ChartTooltip formatter={(value) => money(Number(value))} />
+                  <Legend verticalAlign="bottom" height={48} />
+                </PieChart>
+              </ResponsiveContainer>
+            ) : (
+              <Alert severity="warning" sx={{ mt: 2 }}>Add expenses to generate a spending mix.</Alert>
+            )}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent>
+            <Typography variant="h6">Category performance</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+              The largest categories compared with their planned limits
+            </Typography>
+            {ranked.length ? (
+              <ResponsiveContainer width="100%" height={330}>
+                <BarChart data={ranked.slice(0, 8)} layout="vertical" margin={{ left: 12, right: 18 }}>
+                  <XAxis type="number" tickFormatter={(value) => `₹${Number(value) / 1000}k`} />
+                  <YAxis type="category" dataKey="category" width={112} tick={{ fontSize: 11 }} />
+                  <ChartTooltip formatter={(value) => money(Number(value))} />
+                  <Legend />
+                  <Bar dataKey="limit" name="Budget" fill="#b9d8d1" radius={[0, 6, 6, 0]} />
+                  <Bar dataKey="spent" name="Spent" fill="#176b60" radius={[0, 6, 6, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            ) : (
+              <Alert severity="warning" sx={{ mt: 2 }}>Add budgets or expenses to generate category performance.</Alert>
+            )}
+          </CardContent>
+        </Card>
+      </Box>
+
+      <Card>
+        <CardContent>
+          <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" spacing={1} sx={{ mb: 2 }}>
+            <Box>
+              <Typography variant="h6">Report highlights</Typography>
+              <Typography variant="body2" color="text.secondary">Quick takeaways from this month’s recorded activity.</Typography>
+            </Box>
+            <Chip label={totalSpent ? `${money(totalSpent)} tracked` : "No spending yet"} color={totalSpent ? "primary" : "warning"} />
+          </Stack>
+          <Box sx={{ display: "grid", gap: 1.25 }}>
+            {ranked.slice(0, 5).map((row, index) => {
+              const hasBudget = row.limit > 0;
+              const over = row.limit > 0 && row.spent > row.limit;
+              return (
+                <Stack key={row.category} direction="row" alignItems="center" spacing={1.5} sx={{ p: 1.25, borderRadius: 2.5, bgcolor: over ? "#fff5f3" : "#f6faf9" }}>
+                  <Box sx={{ width: 30, height: 30, display: "grid", placeItems: "center", borderRadius: "50%", bgcolor: over ? "#f3b4a5" : "#cce8df", color: "primary.dark", fontWeight: 800 }}>{index + 1}</Box>
+                  <Box sx={{ flex: 1, minWidth: 0 }}>
+                    <Stack direction="row" alignItems="center" spacing={1}>
+                      <Typography fontWeight={750} noWrap>{row.category}</Typography>
+                      {!hasBudget && <Chip label="Unbudgeted" size="small" color="info" variant="outlined" />}
+                    </Stack>
+                    <LinearProgress variant="determinate" value={hasBudget ? Math.min(100, row.spent / row.limit * 100) : 0} color={over ? "error" : hasBudget ? "primary" : "info"} sx={{ mt: 0.6, height: 6, borderRadius: 5 }} />
+                  </Box>
+                  <Box sx={{ textAlign: "right" }}>
+                    <Typography fontWeight={800}>{money(row.spent)}</Typography>
+                    <Typography variant="caption" color="text.secondary">{hasBudget ? `of ${money(row.limit)}` : "No budget set"}</Typography>
+                  </Box>
+                </Stack>
+              );
+            })}
+            {!ranked.length && <Typography color="text.secondary">No report data is available for this month.</Typography>}
+          </Box>
+        </CardContent>
+      </Card>
+    </Stack>
   );
 }
 
@@ -619,9 +794,10 @@ function App() {
     <Box
       sx={{
         minHeight: "100vh",
-        height: { md: "100vh" },
-        display: { md: "flex" },
-        overflow: { md: "hidden" },
+        height: "100vh",
+        display: "flex",
+        flexDirection: { xs: "column", md: "row" },
+        overflow: "hidden",
         overscrollBehavior: "none",
       }}
     >
@@ -640,7 +816,8 @@ function App() {
           background: "linear-gradient(180deg,#123e39 0%,#0d302d 100%)",
           color: "white",
           borderRight: "1px solid rgba(255,255,255,.08)",
-          display: { xs: "none", md: "block" },
+          display: { xs: "none", md: "flex" },
+          flexDirection: "column",
           overflowY: "auto",
           overscrollBehaviorY: "contain",
           scrollbarGutter: "stable",
@@ -664,29 +841,42 @@ function App() {
             </Typography>
           </Box>
         </Stack>
-        <Navigation page={page} setPage={setPage} />
+        <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", pr: 0.25 }}>
+          <Navigation page={page} setPage={setPage} />
+        </Box>
         <Divider sx={{ my: 2, borderColor: "rgba(255,255,255,.16)" }} />
-        <Button
-          fullWidth
-          sx={{
-            color: "rgba(255,255,255,.82)",
-            justifyContent: "flex-start",
-            borderRadius: 2.5,
-            px: 1.25,
-            "&:hover": { bgcolor: "rgba(233,138,98,.16)", color: "white" },
-          }}
-          onClick={async () => {
-            try {
-              await request("/logout", "POST");
-              setUser("");
-              setRecords([]);
-            } catch (e) {
-              setError(e instanceof Error ? e.message : String(e));
-            }
-          }}
-        >
-          Sign out
-        </Button>
+        <Stack direction="row" alignItems="center" spacing={1.25} sx={{ px: 0.75 }}>
+          <Avatar
+            sx={{ width: 36, height: 36, bgcolor: "#2f6b57", color: "#fff", fontSize: 13, fontWeight: 800 }}
+          >
+            {(user || "U").slice(0, 1).toUpperCase()}
+          </Avatar>
+          <Box sx={{ minWidth: 0, flex: 1 }}>
+            <Typography noWrap sx={{ fontSize: 12, fontWeight: 800, color: "#fff" }}>
+              {user || "Account"}
+            </Typography>
+            <Typography sx={{ fontSize: 11, color: "rgba(255,255,255,.58)" }}>
+              Personal account
+            </Typography>
+          </Box>
+          <IconButton
+            aria-label="Sign out"
+            title="Sign out"
+            size="small"
+            sx={{ color: "rgba(255,255,255,.72)", borderRadius: 2, "&:hover": { color: "#fff", bgcolor: "rgba(255,255,255,.1)" } }}
+            onClick={async () => {
+              try {
+                await request("/logout", "POST");
+                setUser("");
+                setRecords([]);
+              } catch (e) {
+                setError(e instanceof Error ? e.message : String(e));
+              }
+            }}
+          >
+            <Box component="span" sx={{ fontSize: 21, lineHeight: 1, transform: "rotate(180deg)" }}>↪</Box>
+          </IconButton>
+        </Stack>
       </Box>
       <Box
         sx={{
@@ -700,6 +890,7 @@ function App() {
           position: "sticky",
           top: 0,
           zIndex: 1100,
+          flexShrink: 0,
         }}
       >
         <Stack direction="row" spacing={1} alignItems="center">
@@ -716,7 +907,7 @@ function App() {
         anchor="left"
         open={mobileMenuOpen}
         onClose={() => setMobileMenuOpen(false)}
-        PaperProps={{ sx: { width: "min(84vw, 300px)", bgcolor: "#143b37", color: "white", p: 2 } }}
+        PaperProps={{ sx: { width: "min(84vw, 300px)", bgcolor: "#143b37", color: "white", p: 2, display: "flex", flexDirection: "column" } }}
       >
         <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
           <Typography fontWeight={800}>Navigation</Typography>
@@ -724,36 +915,50 @@ function App() {
             <Typography component="span" sx={{ fontSize: 24, lineHeight: 1 }}>×</Typography>
           </IconButton>
         </Stack>
-        <Navigation page={page} setPage={setPage} onNavigate={() => setMobileMenuOpen(false)} />
+        <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+          <Navigation page={page} setPage={setPage} onNavigate={() => setMobileMenuOpen(false)} />
+        </Box>
         <Divider sx={{ my: 2, borderColor: "rgba(255,255,255,.16)" }} />
-        <Button
-          fullWidth
-          sx={{ color: "white", justifyContent: "flex-start" }}
-          onClick={async () => {
-            try {
-              await request("/logout", "POST");
-              setUser("");
-              setRecords([]);
-              setMobileMenuOpen(false);
-            } catch (e) {
-              setError(e instanceof Error ? e.message : String(e));
-            }
-          }}
-        >
-          Sign out
-        </Button>
+        <Stack direction="row" alignItems="center" spacing={1.25} sx={{ px: 0.5 }}>
+          <Avatar sx={{ width: 36, height: 36, bgcolor: "#2f6b57", color: "#fff", fontSize: 13, fontWeight: 800 }}>
+            {(user || "U").slice(0, 1).toUpperCase()}
+          </Avatar>
+          <Box sx={{ minWidth: 0, flex: 1 }}>
+            <Typography noWrap sx={{ fontSize: 12, fontWeight: 800, color: "#fff" }}>{user || "Account"}</Typography>
+            <Typography sx={{ fontSize: 11, color: "rgba(255,255,255,.58)" }}>Personal account</Typography>
+          </Box>
+          <IconButton
+            aria-label="Sign out"
+            title="Sign out"
+            size="small"
+            sx={{ color: "rgba(255,255,255,.72)", "&:hover": { color: "#fff", bgcolor: "rgba(255,255,255,.1)" } }}
+            onClick={async () => {
+              try {
+                await request("/logout", "POST");
+                setUser("");
+                setRecords([]);
+                setMobileMenuOpen(false);
+              } catch (e) {
+                setError(e instanceof Error ? e.message : String(e));
+              }
+            }}
+          >
+            <Box component="span" sx={{ fontSize: 21, lineHeight: 1, transform: "rotate(180deg)" }}>↪</Box>
+          </IconButton>
+        </Stack>
       </Drawer>
       <Box
         component="main"
         sx={{
           flex: 1,
           minWidth: 0,
-          height: { md: "100vh" },
+          minHeight: 0,
+          height: "100%",
           p: { xs: 2, md: 4 },
           maxWidth: 1600,
           mx: "auto",
           width: "100%",
-          overflowY: { md: "auto" },
+          overflowY: "auto",
           overflowX: "hidden",
           overscrollBehaviorY: "contain",
           WebkitOverflowScrolling: "touch",
@@ -820,8 +1025,36 @@ function App() {
             api={request}
             refresh={load}
           />
-        ) : showDashboard ? (
+        ) : page === "Dashboard" ? (
           <Stack spacing={3}>
+            <Card
+              sx={{
+                overflow: "hidden",
+                color: "white",
+                background: "linear-gradient(120deg,#fff7f2 0%,#f1fbf7 46%,#e8f4fb 100%)",
+                border: "1px solid rgba(23,107,96,.12)",
+                position: "relative",
+              }}
+            >
+              <CardContent sx={{ p: { xs: 2.5, md: 3.5 } }}>
+                <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" alignItems={{ sm: "center" }} spacing={2}>
+                  <Box>
+                    <Chip label="LIVE MONEY PULSE" size="small" color="secondary" sx={{ mb: 1.25, fontWeight: 800 }} />
+                    <Typography variant="h4" color="primary.dark">A calmer view of your money.</Typography>
+                    <Typography color="text.secondary" sx={{ mt: 0.75 }}>
+                      Your {dayjs(`${month}-01`).format("MMMM")} snapshot, built from {filtered.length} recorded transactions.
+                    </Typography>
+                  </Box>
+                  <Box sx={{ textAlign: { sm: "right" } }}>
+                    <Typography variant="body2" color="text.secondary">Net cash flow</Typography>
+                    <Typography variant="h4" color="primary.dark">
+                      {money(allocatedIncome + total("borrowing") + total("transfer_in") + total("credit_review") - spending - repayments - total("transfer_out"))}
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary">Change the month above to explore</Typography>
+                  </Box>
+                </Stack>
+              </CardContent>
+            </Card>
             <Box
               sx={{
                 display: "grid",
@@ -854,8 +1087,8 @@ function App() {
                 />
               ))}
             </Box>
-            <Card>
-              <CardContent>
+            <Card sx={{ overflow: "hidden" }}>
+              <CardContent sx={{ p: { xs: 2, md: 3 } }}>
                 <Stack
                   direction={{ xs: "column", sm: "row" }}
                   justifyContent="space-between"
@@ -872,45 +1105,59 @@ function App() {
                 </Stack>
                 {chart.length ? (
                   <>
-                    <ResponsiveContainer width="100%" height={280}>
+                    <ResponsiveContainer width="100%" height={300}>
                       <BarChart data={chart}>
+                        <defs>
+                          <linearGradient id="budgetGradient" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="#80c8ba" />
+                            <stop offset="100%" stopColor="#b9e5dc" />
+                          </linearGradient>
+                          <linearGradient id="spentGradient" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="#176b60" />
+                            <stop offset="100%" stopColor="#54b6a1" />
+                          </linearGradient>
+                        </defs>
                         <XAxis dataKey="category" hide />
-                        <YAxis />
+                        <YAxis axisLine={false} tickLine={false} />
+                        <CartesianGrid strokeDasharray="4 4" vertical={false} stroke="#e4efec" />
                         <ChartTooltip
                           formatter={(value) => money(Number(value))}
                         />
                         <Bar
                           dataKey="limit"
-                          fill="#a6c8c1"
+                          fill="url(#budgetGradient)"
                           radius={[6, 6, 0, 0]}
                         />
                         <Bar
                           dataKey="spent"
-                          fill="#176b60"
+                          fill="url(#spentGradient)"
                           radius={[6, 6, 0, 0]}
                         />
                       </BarChart>
                     </ResponsiveContainer>
                     {chart.map((row) => (
                       <Box key={row.category} sx={{ mb: 2 }}>
-                        <Stack direction="row" justifyContent="space-between">
-                          <Typography variant="body2">
-                            {row.category}
-                          </Typography>
+                        {(() => {
+                          const hasBudget = row.limit > 0;
+                          const over = hasBudget && row.spent > row.limit;
+                          return <>
+                        <Stack direction="row" justifyContent="space-between" alignItems="center">
+                          <Stack direction="row" spacing={1} alignItems="center">
+                            <Typography variant="body2">{row.category}</Typography>
+                            {!hasBudget && <Chip label="Unbudgeted" size="small" color="info" variant="outlined" />}
+                          </Stack>
                           <Typography variant="body2" color="text.secondary">
-                            {money(row.spent)} / {money(row.limit)}
+                            {money(row.spent)} {hasBudget ? `/ ${money(row.limit)}` : "· no budget"}
                           </Typography>
                         </Stack>
                         <LinearProgress
-                          color={row.spent > row.limit ? "error" : "primary"}
+                          color={over ? "error" : hasBudget ? "primary" : "info"}
                           variant="determinate"
-                          value={
-                            row.limit
-                              ? Math.min(100, (row.spent / row.limit) * 100)
-                              : 100
-                          }
+                          value={hasBudget ? Math.min(100, (row.spent / row.limit) * 100) : 0}
                           sx={{ mt: 0.75, height: 7, borderRadius: 5 }}
                         />
+                          </>;
+                        })()}
                       </Box>
                     ))}
                   </>
@@ -925,6 +1172,15 @@ function App() {
               </CardContent>
             </Card>
           </Stack>
+        ) : showDashboard ? (
+          <ReportsView
+            month={month}
+            chart={chart}
+            allocatedIncome={allocatedIncome}
+            spending={spending}
+            repayments={repayments}
+            budget={budget}
+          />
         ) : (
           <Card>
             <CardContent>

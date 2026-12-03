@@ -383,9 +383,18 @@ export function advanced(app, db, limit) {
       return bad(res);
     const c = await db.connect();
     let inserted = 0;
+    let skipped = 0;
     try {
       await c.query("BEGIN");
       for (const r of rows) {
+        const reference = String(r.reference || "").trim().slice(0, 200);
+        const existing = reference
+          ? await c.query("SELECT id FROM records WHERE user_id=$1 AND reference=$2 LIMIT 1", [req.uid, reference])
+          : await c.query(`SELECT id FROM records WHERE user_id=$1 AND date=$2 AND kind=$3 AND amount=$4 AND regexp_replace(lower(trim(label)), '\\s+', ' ', 'g')=regexp_replace(lower(trim($5)), '\\s+', ' ', 'g') LIMIT 1`, [req.uid, r.date, r.kind, r.amount, r.label]);
+        if (existing.rowCount) {
+          skipped++;
+          continue;
+        }
         const key = hash(
           JSON.stringify([
             r.date,
@@ -401,7 +410,7 @@ export function advanced(app, db, limit) {
         );
         if (result.rowCount) {
           await c.query(
-            "INSERT INTO records(user_id,kind,label,category,amount,date,method) VALUES($1,$2,$3,$6,$4,$5,'Imported')",
+            "INSERT INTO records(user_id,kind,label,category,amount,date,method,reference) VALUES($1,$2,$3,$6,$4,$5,'Imported',$7)",
             [
               req.uid,
               r.kind,
@@ -409,13 +418,14 @@ export function advanced(app, db, limit) {
               r.amount,
               r.date,
               String(r.category || "Recipient / merchant review").slice(0, 100),
+              reference || null,
             ],
           );
           inserted++;
-        }
+        } else skipped++;
       }
       await c.query("COMMIT");
-      res.json({ inserted });
+      res.json({ inserted, skipped });
     } catch (e) {
       await c.query("ROLLBACK");
       throw e;
