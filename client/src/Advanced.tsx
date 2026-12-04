@@ -8,10 +8,13 @@ import {
   Chip,
   CircularProgress,
   Divider,
+  FormControl,
+  InputLabel,
   LinearProgress,
   MenuItem,
   Pagination,
   Paper,
+  Select,
   Stack,
   TextField,
   Typography,
@@ -22,6 +25,20 @@ type AdvancedProps = {
   month: string;
   api: (path: string, method?: string, body?: unknown) => Promise<any>;
   refresh: () => void;
+};
+
+type AssistantSession = {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+};
+
+type AssistantMessage = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  created_at: string;
 };
 
 function BoxTitle({
@@ -150,11 +167,83 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
   const [importPage, setImportPage] = useState(1);
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState("");
+  const [assistantSessions, setAssistantSessions] = useState<AssistantSession[]>([]);
+  const [selectedSessionId, setSelectedSessionId] = useState("");
+  const [assistantMessages, setAssistantMessages] = useState<AssistantMessage[]>([]);
+  const [assistantLoading, setAssistantLoading] = useState(false);
   const [consent, setConsent] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [operationLoading, setOperationLoading] = useState(false);
+  const loadAssistantMessages = async (sessionId: string) => {
+    const messages = await api(`/assistant/sessions/${sessionId}/messages`);
+    setAssistantMessages(messages);
+    const lastAnswer = [...messages].reverse().find((item: AssistantMessage) => item.role === "assistant");
+    setAnswer(lastAnswer?.content || "");
+  };
+  const loadAssistantSessions = async () => {
+    setAssistantLoading(true);
+    try {
+      let sessions: AssistantSession[] = await api("/assistant/sessions");
+      if (!sessions.length) {
+        const created = await api("/assistant/sessions", "POST", { title: "New conversation" });
+        sessions = [created];
+      }
+      setAssistantSessions(sessions);
+      const activeId = selectedSessionId && sessions.some((item) => item.id === selectedSessionId)
+        ? selectedSessionId
+        : sessions[0].id;
+      setSelectedSessionId(activeId);
+      await loadAssistantMessages(activeId);
+    } finally {
+      setAssistantLoading(false);
+    }
+  };
+  const createAssistantSession = async () => {
+    try {
+      setOperationLoading(true);
+      const session = await api("/assistant/sessions", "POST", { title: "New conversation" });
+      setAssistantSessions((items) => [session, ...items]);
+      setSelectedSessionId(session.id);
+      setAssistantMessages([]);
+      setAnswer("");
+      setQuestion("");
+      setConsent(false);
+      setError("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setOperationLoading(false);
+    }
+  };
+  const renameAssistantSession = async () => {
+    const current = assistantSessions.find((item) => item.id === selectedSessionId);
+    const title = window.prompt("Conversation name", current?.title || "New conversation")?.trim();
+    if (!title || !selectedSessionId) return;
+    try {
+      const updated = await api(`/assistant/sessions/${selectedSessionId}`, "PATCH", { title });
+      setAssistantSessions((items) => items.map((item) => item.id === updated.id ? updated : item));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const deleteAssistantSession = async () => {
+    if (!selectedSessionId || !window.confirm("Delete this conversation?")) return;
+    try {
+      await api(`/assistant/sessions/${selectedSessionId}`, "DELETE");
+      const remaining = assistantSessions.filter((item) => item.id !== selectedSessionId);
+      if (!remaining.length) {
+        await createAssistantSession();
+        return;
+      }
+      setAssistantSessions(remaining);
+      setSelectedSessionId(remaining[0].id);
+      await loadAssistantMessages(remaining[0].id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
   const load = async () => {
     setLoading(true);
     try {
@@ -169,6 +258,7 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
   };
   useEffect(() => {
     load().catch((e) => setError(e.message));
+    if (page === "AI assistant") loadAssistantSessions().catch((e) => setError(e.message));
   }, [page]);
   const run = async (operation: () => Promise<any>) => {
     try {
@@ -607,12 +697,60 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
       {page === "AI assistant" && (
         <Section
           title="AI assistant"
-          description="Ask a question in your own words. The assistant uses your latest six months of category totals by default. No raw statement files are sent."
+          description="Keep separate conversations for budgeting, spending reviews, or any other topic. The assistant uses your latest six months of category totals by default."
         >
           <Alert severity="info">
             This is guidance only. It does not make financial decisions or
             execute transactions.
           </Alert>
+          <Stack direction={{ xs: "column", sm: "row" }} spacing={1} alignItems={{ xs: "stretch", sm: "center" }}>
+            <FormControl size="small" sx={{ flex: 1, minWidth: 0 }}>
+              <InputLabel id="assistant-session-label">Conversation</InputLabel>
+              <Select
+                labelId="assistant-session-label"
+                label="Conversation"
+                value={selectedSessionId}
+                disabled={assistantLoading || !assistantSessions.length}
+                onChange={async (event) => {
+                  const id = event.target.value;
+                  setSelectedSessionId(id);
+                  setQuestion("");
+                  setConsent(false);
+                  try {
+                    await loadAssistantMessages(id);
+                  } catch (e) {
+                    setError(e instanceof Error ? e.message : String(e));
+                  }
+                }}
+              >
+                {assistantSessions.map((session) => (
+                  <MenuItem key={session.id} value={session.id}>{session.title}</MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+            <Button variant="outlined" onClick={createAssistantSession} disabled={operationLoading}>
+              New
+            </Button>
+            <Button variant="text" onClick={renameAssistantSession} disabled={!selectedSessionId || operationLoading}>
+              Rename
+            </Button>
+            <Button color="error" variant="text" onClick={deleteAssistantSession} disabled={!selectedSessionId || operationLoading}>
+              Delete
+            </Button>
+          </Stack>
+          {assistantLoading && <LinearProgress />}
+          {assistantMessages.length > 0 && (
+            <Stack spacing={1.25} sx={{ maxHeight: 420, overflowY: "auto", pr: 0.5 }}>
+              {assistantMessages.map((message) => message.role === "assistant" ? (
+                <AssistantResponse key={message.id} text={message.content} />
+              ) : (
+                <Paper key={message.id} sx={{ p: 2, bgcolor: "#f3f8f6", border: "1px solid #dcebe6" }}>
+                  <Typography variant="caption" color="text.secondary">You</Typography>
+                  <Typography sx={{ mt: 0.5, whiteSpace: "pre-wrap" }}>{message.content}</Typography>
+                </Paper>
+              ))}
+            </Stack>
+          )}
           <TextField
             multiline
             minRows={4}
@@ -635,16 +773,27 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
             sx={{ alignSelf: "flex-start" }}
             startIcon={operationLoading ? <CircularProgress size={18} color="inherit" /> : undefined}
             onClick={() =>
-              run(async () =>
-                setAnswer(
-                  (
-                    await api("/assistant", "POST", {
-                      question,
-                      consent,
-                    })
-                  ).answer,
-                ),
-              )
+              (async () => {
+                try {
+                  setOperationLoading(true);
+                  setError("");
+                  const result = await api("/assistant", "POST", {
+                    question,
+                    consent,
+                    sessionId: selectedSessionId,
+                  });
+                  setAnswer(result.answer);
+                  setQuestion("");
+                  setConsent(false);
+                  await loadAssistantMessages(selectedSessionId);
+                  const sessions: AssistantSession[] = await api("/assistant/sessions");
+                  setAssistantSessions(sessions);
+                } catch (e) {
+                  setError(e instanceof Error ? e.message : String(e));
+                } finally {
+                  setOperationLoading(false);
+                }
+              })()
             }
           >
             {operationLoading ? "Thinking…" : "Ask assistant"}
@@ -653,9 +802,6 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
             <Alert severity="warning">
               Confirm consent before sending your six-month category totals for assistant guidance.
             </Alert>
-          )}
-          {answer && (
-            <AssistantResponse text={answer} />
           )}
         </Section>
       )}
