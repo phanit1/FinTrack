@@ -1,6 +1,14 @@
 import { Advanced } from "./Advanced";
-import { detectSalary, summarizeMonth, type MoneySummary } from "./money";
-import React, { useEffect, useState } from "react";
+import {
+  detectSalary,
+  reconcileBalance,
+  reconcileMonth,
+  summarizeAllTime,
+  summarizeMonth,
+  type BalanceCheckpoint,
+  type MoneySummary,
+} from "./money";
+import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import InfoIcon from "@mui/icons-material/Info";
 import AddIcon from "@mui/icons-material/Add";
@@ -169,6 +177,15 @@ const money = (n: number) =>
     style: "currency",
     currency: "INR",
     maximumFractionDigits: 0,
+  }).format(n);
+// Balances are shown to the paisa — rounding ₹41.90 to ₹42 is exactly the
+// kind of mismatch this feature exists to explain.
+const moneyExact = (n: number) =>
+  new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
   }).format(n);
 
 type AiBudgetRow = { category: string; amount: string; reason: string };
@@ -1376,6 +1393,20 @@ function App({
   const [authMessage, setAuthMessage] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [records, setRecords] = useState<Entry[]>([]);
+  const [balanceCheckpoints, setBalanceCheckpoints] = useState<BalanceCheckpoint[]>([]);
+  const [balanceAmount, setBalanceAmount] = useState("");
+  const [balanceDate, setBalanceDate] = useState(today());
+  const [balanceLabel, setBalanceLabel] = useState("");
+  const [balanceSaving, setBalanceSaving] = useState(false);
+  const [balanceError, setBalanceError] = useState("");
+  const [balanceExplainerOpen, setBalanceExplainerOpen] = useState(false);
+  const [openingAmount, setOpeningAmount] = useState("");
+  // Filter to apply after navigating to Transactions (the page/month
+  // effect below would otherwise clear it immediately).
+  const pendingRecordFilter = useRef<{
+    search: string;
+    kind: string;
+  } | null>(null);
   const [page, setPage] = useState("Dashboard");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
@@ -1442,7 +1473,12 @@ function App({
   const load = async () => {
     try {
       setRecordsLoading(true);
-      setRecords(await request("/records"));
+      const [loadedRecords, loadedCheckpoints] = await Promise.all([
+        request("/records"),
+        request("/balance-checkpoints").catch(() => []),
+      ]);
+      setRecords(loadedRecords);
+      setBalanceCheckpoints(loadedCheckpoints);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -1544,6 +1580,86 @@ function App({
   // against spending; budget remaining is null when no budget exists.
   const summary = summarizeMonth(records, month);
   const { spending, repayments, budget } = summary;
+  // Balance reality check: monthly cards are flow, not balance. All-time
+  // totals + checkpoints show how recorded flow compares with the real
+  // bank balance the user entered.
+  const allTime = summarizeAllTime(records);
+  const reconciliation = reconcileBalance(records, balanceCheckpoints);
+  const monthReconciliation = reconcileMonth(records, balanceCheckpoints, month);
+  const saveOpeningBalance = async () => {
+    const value = Number(openingAmount);
+    if (!Number.isFinite(value) || openingAmount.trim() === "") {
+      setBalanceError("Enter the balance at the start of the month, from your statement");
+      return;
+    }
+    try {
+      setBalanceSaving(true);
+      setBalanceError("");
+      await request("/balance-checkpoints", "POST", {
+        amount: Math.round(value * 100) / 100,
+        // End of the day before the month starts = opening balance.
+        date: dayjs(`${month}-01`).subtract(1, "day").format("YYYY-MM-DD"),
+        label: `Opening balance — ${dayjs(`${month}-01`).format("MMMM YYYY")}`,
+        source: "manual",
+      });
+      setOpeningAmount("");
+      setSnackbar("Opening balance saved");
+      await load();
+    } catch (e) {
+      setBalanceError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBalanceSaving(false);
+    }
+  };
+  const saveBalanceCheckpoint = async () => {
+    const value = Number(balanceAmount);
+    if (!Number.isFinite(value) || balanceAmount.trim() === "") {
+      setBalanceError("Enter your actual bank balance, for example 41.90");
+      return;
+    }
+    try {
+      setBalanceSaving(true);
+      setBalanceError("");
+      await request("/balance-checkpoints", "POST", {
+        amount: Math.round(value * 100) / 100,
+        date: balanceDate,
+        label: balanceLabel.trim(),
+        source: "manual",
+      });
+      setBalanceAmount("");
+      setBalanceLabel("");
+      setSnackbar("Actual balance saved");
+      await load();
+    } catch (e) {
+      setBalanceError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBalanceSaving(false);
+    }
+  };
+  const deleteBalanceCheckpoint = async (id?: string) => {
+    if (!id) return;
+    try {
+      await request("/balance-checkpoints/" + id, "DELETE");
+      setSnackbar("Balance entry removed");
+      await load();
+    } catch (e) {
+      setBalanceError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  // Jump to Transactions pre-filtered (used by the balance explainer).
+  const openTransactionsFiltered = (searchText: string, kind: string, match: (r: Entry) => boolean) => {
+    const matches = records.filter(match).sort((a, b) => b.date.localeCompare(a.date));
+    pendingRecordFilter.current = { search: searchText, kind };
+    if (matches.length) setMonth(matches[0].date.slice(0, 7));
+    setPage("Transactions");
+    setBalanceExplainerOpen(false);
+    // Same page + month: the reset effect won't run, apply directly.
+    setSearch(searchText);
+    setFilterKind(kind);
+    setFilterCategory("All");
+    setDateFrom("");
+    setDateTo("");
+  };
   const previousMonth = dayjs(`${month}-01`)
     .subtract(1, "month")
     .format("YYYY-MM");
@@ -1629,9 +1745,11 @@ function App({
   };
   useEffect(() => {
     setRecordPage(1);
-    setSearch("");
+    const pending = pendingRecordFilter.current;
+    pendingRecordFilter.current = null;
+    setSearch(pending?.search ?? "");
     setFilterCategory("All");
-    setFilterKind("All");
+    setFilterKind(pending?.kind ?? "All");
     setDateFrom("");
     setDateTo("");
   }, [page, month]);
@@ -2599,7 +2717,7 @@ function App({
                     <Chip label="LIVE MONEY PULSE" size="small" color="secondary" sx={{ mb: 1.25, fontWeight: 800 }} />
                     <Typography variant="h4" sx={{ color: "#fff", position: "relative", zIndex: 1 }}>A calmer view of your money.</Typography>
                     <Typography sx={{ mt: 0.75, color: "rgba(238,246,243,.78)", position: "relative", zIndex: 1 }}>
-                      Your {dayjs(`${month}-01`).format("MMMM")} snapshot, built from {filtered.length} recorded transactions.
+                      Your {dayjs(`${month}-01`).format("MMMM")} only — monthly flow, not your bank balance. Built from {filtered.length} recorded transactions.
                     </Typography>
                   </Box>
                   <Box sx={{ textAlign: { sm: "right" } }}>
@@ -2665,6 +2783,358 @@ function App({
                 onAction={summary.budgetRemaining === null ? () => { setPage("Budgets"); openAiBudget(); } : undefined}
               />
             </Box>
+            <Card
+              sx={{
+                overflow: "hidden",
+                border: "1px solid rgba(212,167,44,.45)",
+                boxShadow: "0 24px 52px rgba(4,18,30,.20)",
+              }}
+            >
+              <CardContent sx={{ p: { xs: 2.5, md: 3.5 } }}>
+                <Stack
+                  direction={{ xs: "column", md: "row" }}
+                  justifyContent="space-between"
+                  alignItems={{ md: "flex-start" }}
+                  spacing={2}
+                >
+                  <Box sx={{ flex: 1, minWidth: 0 }}>
+                    <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                      <AccountBalanceWalletIcon color="primary" />
+                      <Typography variant="h6">Actual balance vs recorded transactions</Typography>
+                      <Chip label="Reality check" size="small" color="secondary" sx={{ fontWeight: 800 }} />
+                    </Stack>
+                    <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75, maxWidth: 720 }}>
+                      The cards above are {dayjs(`${month}-01`).format("MMMM")} only — money in and out
+                      during the month, <strong>not your bank balance</strong>. Your balance is your
+                      opening balance plus every credit minus every debit across all months. Enter the
+                      balance your bank shows and FinTrack will compare it with what your recorded
+                      transactions estimate.
+                    </Typography>
+                  </Box>
+                  <Button variant="outlined" onClick={() => setBalanceExplainerOpen(true)}>
+                    Why doesn&apos;t this match my bank?
+                  </Button>
+                </Stack>
+
+                <Box
+                  sx={{
+                    mt: 2.5,
+                    p: { xs: 2, md: 2.5 },
+                    borderRadius: 3,
+                    border: "1px solid",
+                    borderColor: "divider",
+                    bgcolor: "action.hover",
+                  }}
+                >
+                  <Typography variant="subtitle1" sx={{ fontWeight: 850 }}>
+                    {dayjs(`${month}-01`).format("MMMM YYYY")} reconciliation — should add up to your
+                    bank balance
+                  </Typography>
+                  <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                    Opening balance + every credit dated in {dayjs(`${month}-01`).format("MMMM")} −
+                    every debit dated in {dayjs(`${month}-01`).format("MMMM")} (expenses, card
+                    repayments, transfers out, cash) = expected closing balance. Compare it with the
+                    balance your bank actually shows: the difference is what is missing, duplicated or
+                    misclassified.
+                  </Typography>
+                  <Stack
+                    direction={{ xs: "column", md: "row" }}
+                    spacing={1}
+                    alignItems={{ md: "center" }}
+                    flexWrap="wrap"
+                    useFlexGap
+                    sx={{ mt: 2 }}
+                  >
+                    {[
+                      {
+                        label: `Opening balance (1 ${dayjs(`${month}-01`).format("MMM")})`,
+                        value: monthReconciliation.opening
+                          ? moneyExact(monthReconciliation.opening.amount)
+                          : monthReconciliation.impliedOpening !== null
+                            ? `${moneyExact(monthReconciliation.impliedOpening)} implied`
+                            : "Not entered",
+                        hint: monthReconciliation.opening
+                          ? `Derived from saved balance ${moneyExact(monthReconciliation.opening.checkpointAmount)} on ${formatDate(monthReconciliation.opening.checkpointDate)} plus recorded flow to month start`
+                          : monthReconciliation.impliedOpening !== null
+                            ? "Worked backwards from your actual balance — enter the real opening balance to verify"
+                            : "Enter it below from your statement",
+                      },
+                      {
+                        label: "+ Credits in month",
+                        value: moneyExact(monthReconciliation.credits),
+                        hint: Object.entries(monthReconciliation.creditsByKind)
+                          .map(([kind, total]) => `${kindLabel(kind)} ${money(total)}`)
+                          .join(" · ") || "No credits recorded",
+                      },
+                      {
+                        label: "− Debits in month",
+                        value: moneyExact(monthReconciliation.debits),
+                        hint: Object.entries(monthReconciliation.debitsByKind)
+                          .map(([kind, total]) => `${kindLabel(kind)} ${money(total)}`)
+                          .join(" · ") || "No debits recorded",
+                      },
+                      {
+                        label: "= Expected closing balance",
+                        value:
+                          monthReconciliation.expectedAtActual !== null
+                            ? moneyExact(monthReconciliation.expectedAtActual)
+                            : monthReconciliation.expectedClosing !== null
+                              ? moneyExact(monthReconciliation.expectedClosing)
+                              : "Needs opening balance",
+                        hint: monthReconciliation.actual
+                          ? `Expected on ${formatDate(monthReconciliation.actual.date)}, the date of your actual balance`
+                          : "At month end, from recorded transactions",
+                      },
+                      {
+                        label: "Actual balance (bank)",
+                        value: monthReconciliation.actual
+                          ? moneyExact(monthReconciliation.actual.amount)
+                          : "Not entered",
+                        hint: monthReconciliation.actual
+                          ? `As of ${formatDate(monthReconciliation.actual.date)}`
+                          : "Enter it in the form below",
+                      },
+                      {
+                        label: "Difference",
+                        value:
+                          monthReconciliation.difference !== null
+                            ? moneyExact(monthReconciliation.difference)
+                            : "—",
+                        hint:
+                          monthReconciliation.interpretation === "matched"
+                            ? "Reconciled — records match the bank 🎉"
+                            : monthReconciliation.interpretation === "actual-higher"
+                              ? "Bank is higher: credits/opening money not recorded, or debits recorded that didn't leave this account"
+                              : monthReconciliation.interpretation === "actual-lower"
+                                ? "Bank is lower: spending/transfers/card payments not recorded, or credits recorded that aren't really this account's money"
+                                : "Enter opening + actual balances to see the gap",
+                      },
+                    ].map((item) => (
+                      <Box
+                        key={item.label}
+                        sx={{
+                          flex: "1 1 150px",
+                          minWidth: 150,
+                          p: 1.5,
+                          borderRadius: 2.5,
+                          bgcolor: "background.paper",
+                        }}
+                      >
+                        <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 700 }}>
+                          {item.label}
+                        </Typography>
+                        <Typography variant="subtitle1" sx={{ fontWeight: 850, mt: 0.25 }}>
+                          {item.value}
+                        </Typography>
+                        <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+                          {item.hint}
+                        </Typography>
+                      </Box>
+                    ))}
+                  </Stack>
+                  {monthReconciliation.salaryFundingMonth?.source === "previous-month" && (
+                    <Alert severity="info" sx={{ mt: 2 }}>
+                      Salary note: your salary of {money(monthReconciliation.salaryFundingMonth.amount)}{" "}
+                      credited on {formatDate(monthReconciliation.salaryFundingMonth.date)} counts as{" "}
+                      {dayjs(`${month}-01`).format("MMMM")} available income for budgeting, but it was
+                      already inside your opening balance on 1 {dayjs(`${month}-01`).format("MMM")} — so
+                      this reconciliation does <strong>not</strong> count it again as a{" "}
+                      {dayjs(`${month}-01`).format("MMMM")} credit. That avoids double-counting.
+                      {monthReconciliation.salaryCreditedInMonth > 0 &&
+                        ` Salary credited during ${dayjs(`${month}-01`).format("MMMM")} (${money(monthReconciliation.salaryCreditedInMonth)}) is a credit here and raises the closing balance, even though it funds next month's budget.`}
+                    </Alert>
+                  )}
+                  {!monthReconciliation.opening && (
+                    <Stack
+                      direction={{ xs: "column", sm: "row" }}
+                      spacing={1.5}
+                      alignItems={{ sm: "flex-start" }}
+                      sx={{ mt: 2 }}
+                    >
+                      <TextField
+                        label={`Opening balance on 1 ${dayjs(`${month}-01`).format("MMM YYYY")} (₹)`}
+                        type="number"
+                        value={openingAmount}
+                        onChange={(e) => setOpeningAmount(e.target.value)}
+                        inputProps={{ step: "0.01" }}
+                        helperText="From your statement — balance at the start of the month"
+                        sx={{ flex: 1 }}
+                      />
+                      <Button
+                        variant="outlined"
+                        size="large"
+                        disabled={balanceSaving}
+                        onClick={saveOpeningBalance}
+                        sx={{ mt: { sm: 0.5 } }}
+                      >
+                        Save opening balance
+                      </Button>
+                    </Stack>
+                  )}
+                </Box>
+                <Box
+                  sx={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit,minmax(210px,1fr))",
+                    gap: 2,
+                    mt: 2.5,
+                  }}
+                >
+                  <Box sx={{ p: 2, borderRadius: 3, bgcolor: "action.hover" }}>
+                    <Typography variant="body2" color="text.secondary">
+                      Actual bank balance
+                    </Typography>
+                    <Typography variant="h5" sx={{ mt: 0.5, fontWeight: 850 }}>
+                      {reconciliation.actual ? moneyExact(reconciliation.actual.amount) : "Not entered yet"}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
+                      {reconciliation.actual
+                        ? `As of ${formatDate(reconciliation.actual.date)}${reconciliation.actual.label ? ` · ${reconciliation.actual.label}` : ""}`
+                        : "Add it below — or import a statement and use its closing balance."}
+                    </Typography>
+                  </Box>
+                  <Box sx={{ p: 2, borderRadius: 3, bgcolor: "action.hover" }}>
+                    <Typography variant="body2" color="text.secondary">
+                      Estimated from transactions
+                    </Typography>
+                    <Typography variant="h5" sx={{ mt: 0.5, fontWeight: 850 }}>
+                      {reconciliation.estimatedAtActual !== null
+                        ? moneyExact(reconciliation.estimatedAtActual)
+                        : moneyExact(allTime.netFlow)}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
+                      {reconciliation.actual
+                        ? reconciliation.anchor
+                          ? `${moneyExact(reconciliation.anchor.amount)} on ${formatDate(reconciliation.anchor.date)} + ${moneyExact(reconciliation.flowNet)} recorded flow since`
+                          : `Assumes ₹0 before your first recorded transaction (${allTime.firstDate ? formatDate(allTime.firstDate) : "—"}), plus all recorded flow up to ${formatDate(reconciliation.actual.date)}`
+                        : `All recorded credits minus debits, assuming ₹0 before ${allTime.firstDate ? formatDate(allTime.firstDate) : "your first transaction"}`}
+                    </Typography>
+                  </Box>
+                  <Box sx={{ p: 2, borderRadius: 3, bgcolor: "action.hover" }}>
+                    <Typography variant="body2" color="text.secondary">
+                      Difference (actual − estimated)
+                    </Typography>
+                    <Typography
+                      variant="h5"
+                      sx={{ mt: 0.5, fontWeight: 850 }}
+                      color={
+                        reconciliation.interpretation === "matched"
+                          ? "success.main"
+                          : reconciliation.difference !== null && reconciliation.difference < 0
+                            ? "error.main"
+                            : "text.primary"
+                      }
+                    >
+                      {reconciliation.difference !== null ? moneyExact(reconciliation.difference) : "—"}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
+                      {reconciliation.interpretation === "matched" &&
+                        "Your records explain your balance. 🎉"}
+                      {reconciliation.interpretation === "actual-higher" &&
+                        "Your bank has more than your records explain — usually an opening balance from before your first import, or credits/accounts not recorded here."}
+                      {reconciliation.interpretation === "actual-lower" &&
+                        "Your bank has less than your records explain — usually spending, transfers out or card payments that aren't recorded, or credits recorded here that really belong elsewhere."}
+                      {reconciliation.interpretation === "none" &&
+                        "Enter your actual balance to see how close your records are."}
+                    </Typography>
+                  </Box>
+                  <Box sx={{ p: 2, borderRadius: 3, bgcolor: "action.hover" }}>
+                    <Typography variant="body2" color="text.secondary">
+                      All-time recorded flow
+                    </Typography>
+                    <Typography variant="h5" sx={{ mt: 0.5, fontWeight: 850 }}>
+                      {moneyExact(allTime.netFlow)}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
+                      {moneyExact(allTime.totalCredits)} credits − {moneyExact(allTime.totalDebits)} debits
+                      {" · "}
+                      {allTime.transactionCount} transactions
+                      {allTime.firstDate && allTime.lastDate
+                        ? ` · ${formatDate(allTime.firstDate)} to ${formatDate(allTime.lastDate)}`
+                        : ""}
+                    </Typography>
+                  </Box>
+                </Box>
+
+                {reconciliation.actual && reconciliation.flowAfterActual !== 0 && (
+                  <Alert severity="info" sx={{ mt: 2 }}>
+                    Since {formatDate(reconciliation.actual.date)} your recorded transactions add up to{" "}
+                    {moneyExact(reconciliation.flowAfterActual)}, so your estimated balance now is{" "}
+                    <strong>
+                      {reconciliation.estimatedNow !== null ? moneyExact(reconciliation.estimatedNow) : "—"}
+                    </strong>
+                    . Update the actual balance whenever you check your bank to keep this honest.
+                  </Alert>
+                )}
+
+                <Stack
+                  direction={{ xs: "column", md: "row" }}
+                  spacing={1.5}
+                  alignItems={{ md: "flex-start" }}
+                  sx={{ mt: 2.5 }}
+                >
+                  <TextField
+                    label="Actual bank balance (₹)"
+                    type="number"
+                    value={balanceAmount}
+                    onChange={(e) => setBalanceAmount(e.target.value)}
+                    inputProps={{ step: "0.01" }}
+                    helperText="Exactly what your bank app shows"
+                    sx={{ flex: 1 }}
+                  />
+                  <TextField
+                    label="As of date"
+                    type="date"
+                    value={balanceDate}
+                    onChange={(e) => setBalanceDate(e.target.value)}
+                    InputLabelProps={{ shrink: true }}
+                    inputProps={{ max: today() }}
+                    sx={{ flex: 1 }}
+                  />
+                  <TextField
+                    label="Note (optional)"
+                    value={balanceLabel}
+                    onChange={(e) => setBalanceLabel(e.target.value)}
+                    placeholder="e.g. ICICI savings"
+                    sx={{ flex: 1 }}
+                  />
+                  <Button
+                    variant="contained"
+                    size="large"
+                    disabled={balanceSaving}
+                    onClick={saveBalanceCheckpoint}
+                    sx={{ mt: { md: 0.5 } }}
+                  >
+                    {balanceSaving ? "Saving…" : "Save actual balance"}
+                  </Button>
+                </Stack>
+                {balanceError && (
+                  <Alert severity="error" sx={{ mt: 1.5 }} onClose={() => setBalanceError("")}>
+                    {balanceError}
+                  </Alert>
+                )}
+                {balanceCheckpoints.length > 0 && (
+                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 2 }}>
+                    <Typography variant="caption" color="text.secondary" sx={{ alignSelf: "center" }}>
+                      Saved balances:
+                    </Typography>
+                    {[...balanceCheckpoints].reverse().slice(0, 6).map((checkpoint) => (
+                      <Chip
+                        key={checkpoint.id}
+                        label={`${moneyExact(Number(checkpoint.amount))} · ${formatDate(checkpoint.date)}${checkpoint.source === "statement" ? " · statement" : ""}`}
+                        onDelete={() => deleteBalanceCheckpoint(checkpoint.id)}
+                        variant="outlined"
+                      />
+                    ))}
+                  </Stack>
+                )}
+                <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1.5 }}>
+                  Tip: save your balance again after a few weeks. FinTrack then estimates from your
+                  previous saved balance, so the difference shows only what changed since — the cleanest
+                  way to spot missing transactions.
+                </Typography>
+              </CardContent>
+            </Card>
             {budgetAlerts.length > 0 && (
               <Alert severity={budgetAlerts.some((row) => row.spent > row.limit) ? "error" : "warning"}>
                 <strong>Budget watch:</strong>{" "}
@@ -3216,6 +3686,116 @@ function App({
         sx={{ bottom: { xs: 76, md: 24 } }}
       />
 
+      <Dialog
+        open={balanceExplainerOpen}
+        onClose={() => setBalanceExplainerOpen(false)}
+        fullWidth
+        maxWidth="md"
+      >
+        <DialogTitle>Why doesn&apos;t this match my bank?</DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={2}>
+            <Typography>
+              The monthly cards show <strong>flow</strong> — money in and out during one month. Your
+              bank balance is <strong>cumulative</strong>: opening balance + every credit − every
+              debit across all months, for that one account. They only match when every transaction
+              for the account is recorded exactly once, starting from a known opening balance.
+            </Typography>
+            <Typography variant="subtitle1" sx={{ fontWeight: 850 }}>
+              The usual reasons for a gap — with your numbers
+            </Typography>
+            {[
+              {
+                title: "Opening balance before your first import",
+                body: `Records start ${allTime.firstDate ? formatDate(allTime.firstDate) : "—"}. Money already in the account before that is invisible to FinTrack unless you save it as an opening/actual balance. This alone often explains a large positive difference.`,
+              },
+              {
+                title: "Other accounts, cash and cards",
+                body: "This reconciliation is for one bank account. Money in another account, cash in hand, wallets, or credit-card dues still to pay are not in that balance — but transactions recorded here may include them.",
+              },
+              {
+                title: "Credit-card purchases vs repayments",
+                body: "A card purchase doesn't leave your bank account until you repay the bill. If both the purchase (expense) and the repayment are recorded as bank debits, the estimate drops twice for one real debit. Record cash settlement once, or keep card purchases out of bank transactions.",
+              },
+              {
+                title: "Transfers between your own accounts",
+                body: `Recorded transfers in total ${moneyExact(allTime.transfersIn)} and transfers out ${moneyExact(allTime.transfersOut)} (all time). Moving money between your own accounts changes this account's balance but isn't income or spending — if only one side is recorded, the estimate drifts.`,
+                action: allTime.transfersOut > 0 && (
+                  <Button
+                    size="small"
+                    onClick={() =>
+                      openTransactionsFiltered("", "transfer_out", (r) => r.kind === "transfer_out")
+                    }
+                  >
+                    View transfers out
+                  </Button>
+                ),
+              },
+              {
+                title: "Other credits that may not be income",
+                body: `${moneyExact(allTime.otherCredits)} of credits are still classified as "other credits". Some may really be transfers from yourself, borrowed money or refunds — each changes what the balance should be. AI categorise can sort them.`,
+                action: allTime.otherCredits > 0 && (
+                  <Button
+                    size="small"
+                    onClick={() =>
+                      openTransactionsFiltered("", "credit_review", (r) => r.kind === "credit_review")
+                    }
+                  >
+                    View other credits
+                  </Button>
+                ),
+              },
+              {
+                title: "Uncategorised / review transactions",
+                body:
+                  allTime.reviewCount > 0
+                    ? `${allTime.reviewCount} transactions (${moneyExact(allTime.reviewAmount)}) are still in review placeholder categories. Their direction counts, but their real nature (transfer? refund? income?) may be wrong.`
+                    : "None — every transaction has a real category. 🎉",
+                action: allTime.reviewCount > 0 && (
+                  <Button
+                    size="small"
+                    onClick={() =>
+                      openTransactionsFiltered("review", "All", (r) =>
+                        reviewCategories.has((r.category || "").trim()),
+                      )
+                    }
+                  >
+                    View review transactions
+                  </Button>
+                ),
+              },
+              {
+                title: "Missing or duplicated imports",
+                body: "A statement month never imported, rows skipped as duplicates that were actually separate payments, or the same statement imported under different descriptions all move the estimate away from reality. Re-importing is safe: exact duplicates are skipped.",
+              },
+              {
+                title: "Salary timing",
+                body: "Salary credited at the end of one month funds the next month's budget, but for balance it simply sits in the opening balance. The month reconciliation uses transaction dates, so it is never counted twice.",
+              },
+            ].map((item) => (
+              <Box key={item.title}>
+                <Typography sx={{ fontWeight: 800 }}>{item.title}</Typography>
+                <Typography variant="body2" color="text.secondary">
+                  {item.body}
+                </Typography>
+                {item.action}
+              </Box>
+            ))}
+            <Alert severity="info">
+              All-time recorded flow is {moneyExact(allTime.totalCredits)} credits −{" "}
+              {moneyExact(allTime.totalDebits)} debits = {moneyExact(allTime.netFlow)} across{" "}
+              {allTime.transactionCount} transactions. Save your actual balance regularly: each new
+              saved balance becomes the anchor, so the next difference only reflects what changed
+              since — much easier to hunt down.
+            </Alert>
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 2 }}>
+          <Button variant="contained" onClick={() => setBalanceExplainerOpen(false)}>
+            Got it
+          </Button>
+        </DialogActions>
+      </Dialog>
       <Dialog open={aiBudgetOpen} onClose={() => !aiLoading && !aiApplying && setAiBudgetOpen(false)} fullWidth maxWidth="md">
         <DialogTitle>
           <Stack direction="row" spacing={1.5} alignItems="center">

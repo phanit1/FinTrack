@@ -167,3 +167,347 @@ export const summarizeMonth = (
       transfersOut,
   };
 };
+
+// ---------------------------------------------------------------------------
+// Balance reconciliation — monthly flow is NOT a bank balance.
+//
+// The dashboard cards above describe one month's recorded flow. A bank
+// balance is cumulative: opening balance + every credit − every debit
+// across all months (and it only matches reality when every account,
+// card, cash movement and opening amount is recorded exactly once).
+//
+// Balance checkpoints are balances the user knows are real on a date
+// (typed in, or a statement's closing balance). The latest checkpoint is
+// the "actual balance". The estimate for that same date starts from the
+// previous checkpoint (the anchor) and adds recorded flow after it; with
+// no previous checkpoint it assumes ₹0 before the first recorded
+// transaction, which is exactly where an unrecorded opening balance
+// shows up as a positive difference.
+// ---------------------------------------------------------------------------
+
+/** Kinds that move money into the bank account. */
+export const CREDIT_KINDS = [
+  "income",
+  "borrowing",
+  "transfer_in",
+  "credit_review",
+  "refund",
+] as const;
+/** Kinds that move money out of the bank account. */
+export const DEBIT_KINDS = ["expense", "repayment", "transfer_out"] as const;
+// Everything else (budget, card, emi, insurance, goal, account) is a plan
+// or a record, not a bank movement: EMI/insurance/card records are planned
+// obligations, and the actual payment is recorded as expense/repayment.
+
+export const REVIEW_CATEGORIES = [
+  "Recipient / merchant review",
+  "Credits / review",
+  "Transfers / review",
+  "",
+] as const;
+
+const creditKindSet = new Set<string>(CREDIT_KINDS);
+const debitKindSet = new Set<string>(DEBIT_KINDS);
+const reviewCategorySet = new Set<string>(REVIEW_CATEGORIES);
+
+/** Signed bank movement for a record; 0 for non-flow records. */
+export const signedFlowAmount = (r: MoneyRecord): number => {
+  if (creditKindSet.has(r.kind)) return amountOf(r);
+  if (debitKindSet.has(r.kind)) return -amountOf(r);
+  return 0;
+};
+
+export type AllTimeSummary = {
+  transactionCount: number;
+  firstDate: string | null;
+  lastDate: string | null;
+  /** Totals per flow kind, all time. */
+  byKind: Record<string, number>;
+  totalCredits: number;
+  totalDebits: number;
+  /** totalCredits − totalDebits across every recorded month. */
+  netFlow: number;
+  /** Credits still classified credit_review (may really be transfers etc). */
+  otherCredits: number;
+  transfersIn: number;
+  transfersOut: number;
+  /** Transactions still in a review placeholder category. */
+  reviewCount: number;
+  reviewAmount: number;
+};
+
+export const summarizeAllTime = (records: MoneyRecord[]): AllTimeSummary => {
+  const byKind: Record<string, number> = {};
+  let totalCredits = 0;
+  let totalDebits = 0;
+  let transactionCount = 0;
+  let reviewCount = 0;
+  let reviewAmount = 0;
+  let firstDate: string | null = null;
+  let lastDate: string | null = null;
+  for (const r of records) {
+    const signed = signedFlowAmount(r);
+    if (!signed && !creditKindSet.has(r.kind) && !debitKindSet.has(r.kind))
+      continue;
+    transactionCount += 1;
+    byKind[r.kind] = (byKind[r.kind] || 0) + amountOf(r);
+    if (signed >= 0) totalCredits += amountOf(r);
+    else totalDebits += amountOf(r);
+    if (reviewCategorySet.has((r.category || "").trim())) {
+      reviewCount += 1;
+      reviewAmount += amountOf(r);
+    }
+    if (!firstDate || r.date < firstDate) firstDate = r.date;
+    if (!lastDate || r.date > lastDate) lastDate = r.date;
+  }
+  return {
+    transactionCount,
+    firstDate,
+    lastDate,
+    byKind,
+    totalCredits,
+    totalDebits,
+    netFlow: totalCredits - totalDebits,
+    otherCredits: byKind.credit_review || 0,
+    transfersIn: byKind.transfer_in || 0,
+    transfersOut: byKind.transfer_out || 0,
+    reviewCount,
+    reviewAmount,
+  };
+};
+
+export type BalanceCheckpoint = {
+  id?: string;
+  amount: number | string;
+  date: string; // YYYY-MM-DD, balance at end of this date
+  label?: string;
+  source?: string;
+  created_at?: string;
+};
+
+export type BalanceReconciliation = {
+  /** Latest known-real balance, null when none entered yet. */
+  actual: { amount: number; date: string; label: string } | null;
+  /** Previous checkpoint used as the estimate's starting point. */
+  anchor: { amount: number; date: string; label: string } | null;
+  /** True when the estimate assumes ₹0 before the first transaction. */
+  assumedZeroOpening: boolean;
+  /** Recorded credits/debits between anchor (exclusive) and actual date. */
+  flowCredits: number;
+  flowDebits: number;
+  flowNet: number;
+  /** Anchor + recorded flow up to the actual balance date. */
+  estimatedAtActual: number | null;
+  /** actual − estimated. Positive: money in bank that records don't explain. */
+  difference: number | null;
+  interpretation: "none" | "matched" | "actual-higher" | "actual-lower";
+  /** Actual balance plus recorded flow after its date (today's estimate). */
+  estimatedNow: number | null;
+  flowAfterActual: number;
+};
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+export const reconcileBalance = (
+  records: MoneyRecord[],
+  checkpoints: BalanceCheckpoint[],
+): BalanceReconciliation => {
+  const sorted = [...checkpoints]
+    .filter((c) => /^\d{4}-\d{2}-\d{2}$/.test(c.date) && Number.isFinite(Number(c.amount)))
+    .sort(
+      (a, b) =>
+        a.date.localeCompare(b.date) ||
+        String(a.created_at || "").localeCompare(String(b.created_at || "")),
+    );
+  const latest = sorted.at(-1);
+  if (!latest) {
+    return {
+      actual: null,
+      anchor: null,
+      assumedZeroOpening: true,
+      flowCredits: 0,
+      flowDebits: 0,
+      flowNet: 0,
+      estimatedAtActual: null,
+      difference: null,
+      interpretation: "none",
+      estimatedNow: null,
+      flowAfterActual: 0,
+    };
+  }
+  const actual = {
+    amount: Number(latest.amount),
+    date: latest.date,
+    label: latest.label || "",
+  };
+  const previous = sorted.at(-2);
+  const anchor = previous
+    ? { amount: Number(previous.amount), date: previous.date, label: previous.label || "" }
+    : null;
+  let flowCredits = 0;
+  let flowDebits = 0;
+  let flowAfterActual = 0;
+  for (const r of records) {
+    const signed = signedFlowAmount(r);
+    if (!signed) continue;
+    if (r.date > actual.date) {
+      flowAfterActual += signed;
+    } else if (!anchor || r.date > anchor.date) {
+      if (signed > 0) flowCredits += signed;
+      else flowDebits += -signed;
+    }
+  }
+  const flowNet = flowCredits - flowDebits;
+  const estimatedAtActual = round2((anchor?.amount ?? 0) + flowNet);
+  const difference = round2(actual.amount - estimatedAtActual);
+  return {
+    actual,
+    anchor,
+    assumedZeroOpening: !anchor,
+    flowCredits: round2(flowCredits),
+    flowDebits: round2(flowDebits),
+    flowNet: round2(flowNet),
+    estimatedAtActual,
+    difference,
+    interpretation:
+      Math.abs(difference) < 1
+        ? "matched"
+        : difference > 0
+          ? "actual-higher"
+          : "actual-lower",
+    estimatedNow: round2(actual.amount + flowAfterActual),
+    flowAfterActual: round2(flowAfterActual),
+  };
+};
+
+// ---------------------------------------------------------------------------
+// Month reconciliation — the owner's mental model, done with real dates:
+//
+//   Opening balance (start of month)
+//   + every credit dated in the month
+//   − every debit dated in the month (expenses, repayments, transfers
+//     out, cash withdrawals — they are all transfer_out/expense/repayment)
+//   = Expected closing balance, compared with the actual balance entered.
+//
+// This deliberately uses transaction dates, NOT the salary-cycle budget
+// allocation: salary credited 30 Nov is December's available income for
+// budgeting, but it was already sitting in the 1 Dec opening balance, so
+// counting it again as a December credit would double-count it. Salary
+// credited at the end of the selected month IS a credit in this view
+// (it raises the closing balance) even though it funds next month's budget.
+// ---------------------------------------------------------------------------
+
+export type MonthReconciliation = {
+  month: string;
+  /** Balance at start of month, derived from the latest checkpoint
+   *  before the month plus recorded flow up to month start. */
+  opening: { amount: number; checkpointDate: string; checkpointAmount: number } | null;
+  credits: number;
+  debits: number;
+  net: number;
+  creditsByKind: Record<string, number>;
+  debitsByKind: Record<string, number>;
+  /** Opening + full-month net. Null when opening is unknown. */
+  expectedClosing: number | null;
+  /** Latest actual balance entered inside the month, if any. */
+  actual: { amount: number; date: string } | null;
+  /** Opening + flow from month start up to the actual balance date. */
+  expectedAtActual: number | null;
+  /** actual − expectedAtActual: missing/unrecorded or misclassified. */
+  difference: number | null;
+  interpretation: "none" | "matched" | "actual-higher" | "actual-lower";
+  /** When opening is unknown but actual is known: actual − net to date. */
+  impliedOpening: number | null;
+  /** Salary-cycle amounts, for the double-counting explainer. */
+  salaryFundingMonth: SalaryInfo | null;
+  salaryCreditedInMonth: number;
+};
+
+export const reconcileMonth = (
+  records: MoneyRecord[],
+  checkpoints: BalanceCheckpoint[],
+  month: string,
+): MonthReconciliation => {
+  const monthStart = `${month}-01`;
+  const monthEnd = `${month}-${String(lastDayOfMonth(month)).padStart(2, "0")}`;
+  const sorted = [...checkpoints]
+    .filter((c) => /^\d{4}-\d{2}-\d{2}$/.test(c.date) && Number.isFinite(Number(c.amount)))
+    .sort(
+      (a, b) =>
+        a.date.localeCompare(b.date) ||
+        String(a.created_at || "").localeCompare(String(b.created_at || "")),
+    );
+  const openingCheckpoint = sorted.filter((c) => c.date < monthStart).at(-1);
+  let opening: MonthReconciliation["opening"] = null;
+  if (openingCheckpoint) {
+    let flowToMonthStart = 0;
+    for (const r of records) {
+      if (r.date > openingCheckpoint.date && r.date < monthStart)
+        flowToMonthStart += signedFlowAmount(r);
+    }
+    opening = {
+      amount: round2(Number(openingCheckpoint.amount) + flowToMonthStart),
+      checkpointDate: openingCheckpoint.date,
+      checkpointAmount: Number(openingCheckpoint.amount),
+    };
+  }
+  const creditsByKind: Record<string, number> = {};
+  const debitsByKind: Record<string, number> = {};
+  let credits = 0;
+  let debits = 0;
+  let salaryCreditedInMonth = 0;
+  const actualCheckpoint = sorted
+    .filter((c) => c.date >= monthStart && c.date <= monthEnd)
+    .at(-1);
+  const actual = actualCheckpoint
+    ? { amount: Number(actualCheckpoint.amount), date: actualCheckpoint.date }
+    : null;
+  let netToActual = 0;
+  for (const r of records) {
+    if (r.date.slice(0, 7) !== month) continue;
+    const signed = signedFlowAmount(r);
+    if (!signed) continue;
+    if (signed > 0) {
+      credits += signed;
+      creditsByKind[r.kind] = (creditsByKind[r.kind] || 0) + signed;
+    } else {
+      debits += -signed;
+      debitsByKind[r.kind] = (debitsByKind[r.kind] || 0) - signed;
+    }
+    if (actual && r.date <= actual.date) netToActual += signed;
+    if (isSalary(r)) salaryCreditedInMonth += amountOf(r);
+  }
+  const net = credits - debits;
+  const expectedClosing = opening ? round2(opening.amount + net) : null;
+  const expectedAtActual =
+    opening && actual ? round2(opening.amount + netToActual) : null;
+  const difference =
+    actual && expectedAtActual !== null
+      ? round2(actual.amount - expectedAtActual)
+      : null;
+  return {
+    month,
+    opening,
+    credits: round2(credits),
+    debits: round2(debits),
+    net: round2(net),
+    creditsByKind,
+    debitsByKind,
+    expectedClosing,
+    actual,
+    expectedAtActual,
+    difference,
+    interpretation:
+      difference === null
+        ? "none"
+        : Math.abs(difference) < 1
+          ? "matched"
+          : difference > 0
+            ? "actual-higher"
+            : "actual-lower",
+    impliedOpening:
+      !opening && actual ? round2(actual.amount - netToActual) : null,
+    salaryFundingMonth: detectSalary(records, month),
+    salaryCreditedInMonth: round2(salaryCreditedInMonth),
+  };
+};

@@ -1,5 +1,5 @@
 import XLSX from "xlsx";
-import { bankRows } from "./finance.js";
+import { bankRows, closingBalance } from "./finance.js";
 import crypto from "node:crypto";
 import nodemailer from "nodemailer";
 import bcrypt from "bcryptjs";
@@ -15,7 +15,7 @@ import {
 } from "./logic.js";
 export async function setup(db) {
   await db.query(
-    `ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version integer NOT NULL DEFAULT 0; CREATE TABLE IF NOT EXISTS resets(token_hash text PRIMARY KEY,user_id uuid REFERENCES users(id) ON DELETE CASCADE,expires timestamptz NOT NULL); CREATE TABLE IF NOT EXISTS cards(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,label text NOT NULL,closing_day int CHECK(closing_day BETWEEN 1 AND 28),due_day int CHECK(due_day BETWEEN 1 AND 28)); CREATE TABLE IF NOT EXISTS bills(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),card_id uuid REFERENCES cards(id) ON DELETE CASCADE,closing date NOT NULL,due date NOT NULL,total numeric(14,2) CHECK(total>=0),minimum numeric(14,2) CHECK(minimum>=0 AND minimum<=total),UNIQUE(card_id,closing)); CREATE TABLE IF NOT EXISTS payments(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),bill_id uuid REFERENCES bills(id) ON DELETE CASCADE,amount numeric(14,2) CHECK(amount>0),paid date NOT NULL); CREATE TABLE IF NOT EXISTS reminders(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),user_id uuid REFERENCES users(id) ON DELETE CASCADE,label text NOT NULL,due date NOT NULL,sent timestamptz); CREATE TABLE IF NOT EXISTS imports(user_id uuid REFERENCES users(id) ON DELETE CASCADE,fingerprint text,PRIMARY KEY(user_id,fingerprint)); CREATE TABLE IF NOT EXISTS assistant_sessions(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,title text NOT NULL DEFAULT 'New conversation',created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now()); CREATE TABLE IF NOT EXISTS assistant_messages(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),session_id uuid NOT NULL REFERENCES assistant_sessions(id) ON DELETE CASCADE,role text NOT NULL CHECK(role IN ('user','assistant')),content text NOT NULL,created_at timestamptz NOT NULL DEFAULT now()); CREATE INDEX IF NOT EXISTS assistant_sessions_owner_updated ON assistant_sessions(user_id,updated_at DESC); CREATE INDEX IF NOT EXISTS assistant_messages_session_created ON assistant_messages(session_id,created_at); CREATE TABLE IF NOT EXISTS category_rules(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,merchant_key text NOT NULL,category text NOT NULL,kind text NOT NULL,created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now(),UNIQUE(user_id,merchant_key));`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version integer NOT NULL DEFAULT 0; CREATE TABLE IF NOT EXISTS resets(token_hash text PRIMARY KEY,user_id uuid REFERENCES users(id) ON DELETE CASCADE,expires timestamptz NOT NULL); CREATE TABLE IF NOT EXISTS cards(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,label text NOT NULL,closing_day int CHECK(closing_day BETWEEN 1 AND 28),due_day int CHECK(due_day BETWEEN 1 AND 28)); CREATE TABLE IF NOT EXISTS bills(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),card_id uuid REFERENCES cards(id) ON DELETE CASCADE,closing date NOT NULL,due date NOT NULL,total numeric(14,2) CHECK(total>=0),minimum numeric(14,2) CHECK(minimum>=0 AND minimum<=total),UNIQUE(card_id,closing)); CREATE TABLE IF NOT EXISTS payments(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),bill_id uuid REFERENCES bills(id) ON DELETE CASCADE,amount numeric(14,2) CHECK(amount>0),paid date NOT NULL); CREATE TABLE IF NOT EXISTS reminders(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),user_id uuid REFERENCES users(id) ON DELETE CASCADE,label text NOT NULL,due date NOT NULL,sent timestamptz); CREATE TABLE IF NOT EXISTS imports(user_id uuid REFERENCES users(id) ON DELETE CASCADE,fingerprint text,PRIMARY KEY(user_id,fingerprint)); CREATE TABLE IF NOT EXISTS assistant_sessions(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,title text NOT NULL DEFAULT 'New conversation',created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now()); CREATE TABLE IF NOT EXISTS assistant_messages(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),session_id uuid NOT NULL REFERENCES assistant_sessions(id) ON DELETE CASCADE,role text NOT NULL CHECK(role IN ('user','assistant')),content text NOT NULL,created_at timestamptz NOT NULL DEFAULT now()); CREATE INDEX IF NOT EXISTS assistant_sessions_owner_updated ON assistant_sessions(user_id,updated_at DESC); CREATE INDEX IF NOT EXISTS assistant_messages_session_created ON assistant_messages(session_id,created_at); CREATE TABLE IF NOT EXISTS category_rules(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,merchant_key text NOT NULL,category text NOT NULL,kind text NOT NULL,created_at timestamptz NOT NULL DEFAULT now(),updated_at timestamptz NOT NULL DEFAULT now(),UNIQUE(user_id,merchant_key)); CREATE TABLE IF NOT EXISTS balance_checkpoints(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,amount numeric(14,2) NOT NULL,date date NOT NULL,label text NOT NULL DEFAULT '',source text NOT NULL DEFAULT 'manual',created_at timestamptz NOT NULL DEFAULT now()); CREATE INDEX IF NOT EXISTS balance_checkpoints_owner_date ON balance_checkpoints(user_id,date,created_at);`,
   );
 }
 const mail = () => {
@@ -282,6 +282,48 @@ export function recovery(app, db, limit) {
   });
 }
 export function advanced(app, db, limit) {
+  // Balance checkpoints: balances the user knows are real on a date
+  // (typed in, or a statement closing balance). The dashboard compares
+  // the latest one ("actual balance") with what recorded transactions
+  // estimate, so monthly flow is never mistaken for a bank balance.
+  app.get("/api/balance-checkpoints", async (req, res) =>
+    res.json(
+      (
+        await db.query(
+          "SELECT id,amount::float AS amount,to_char(date,'YYYY-MM-DD') AS date,label,source,created_at FROM balance_checkpoints WHERE user_id=$1 ORDER BY date,created_at",
+          [req.uid],
+        )
+      ).rows,
+    ),
+  );
+  app.post("/api/balance-checkpoints", async (req, res) => {
+    const { amount: value, date, label, source } = req.body || {};
+    if (
+      typeof value !== "number" ||
+      !Number.isFinite(value) ||
+      Math.abs(value) >= 1e12 ||
+      Math.abs(value * 100 - Math.round(value * 100)) >= 0.0001 ||
+      !validDate(date) ||
+      (label !== undefined && (typeof label !== "string" || label.length > 120)) ||
+      (source !== undefined && !["manual", "statement"].includes(source))
+    )
+      return bad(res);
+    res.status(201).json(
+      (
+        await db.query(
+          "INSERT INTO balance_checkpoints(user_id,amount,date,label,source) VALUES($1,$2,$3,$4,$5) RETURNING id,amount::float AS amount,to_char(date,'YYYY-MM-DD') AS date,label,source,created_at",
+          [req.uid, value, date, String(label || "").trim(), source || "manual"],
+        )
+      ).rows[0],
+    );
+  });
+  app.delete("/api/balance-checkpoints/:id", async (req, res) => {
+    const r = await db.query(
+      "DELETE FROM balance_checkpoints WHERE id=$1 AND user_id=$2",
+      [req.params.id, req.uid],
+    );
+    res.status(r.rowCount ? 200 : 404).json({ ok: !!r.rowCount });
+  });
   app.get("/api/cards", async (req, res) =>
     res.json(
       (
@@ -441,6 +483,7 @@ export function advanced(app, db, limit) {
         const rows = parsedRows.slice(0, maxRows);
         return res.json({
           rows,
+          closingBalance: closingBalance(parsedRows),
           totalRows: parsedRows.length,
           truncated: parsedRows.length > maxRows,
           warning:

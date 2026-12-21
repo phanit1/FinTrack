@@ -171,6 +171,8 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
   const [importAiLoading, setImportAiLoading] = useState(false);
   const [importAiProgress, setImportAiProgress] = useState("");
   const [importWarning, setImportWarning] = useState("");
+  const [closingBalance, setClosingBalance] = useState<{ amount: number; date: string } | null>(null);
+  const [closingBalanceSaved, setClosingBalanceSaved] = useState(false);
   const [importPage, setImportPage] = useState(1);
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState("");
@@ -697,6 +699,8 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
                     form.append("file", file);
                     const data = await api("/import/preview", "POST", form);
                     setRows(data.rows);
+                    setClosingBalance(data.closingBalance || null);
+                    setClosingBalanceSaved(false);
                     setImportAiConsent(false);
                     setImportWarning(data.warning || "");
                     setImportPage(1);
@@ -712,6 +716,47 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
               <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
                 {rows.length} rows ready for review
               </Typography>
+              {closingBalance && (
+                <Alert
+                  severity="success"
+                  action={
+                    closingBalanceSaved ? undefined : (
+                      <Button
+                        color="inherit"
+                        size="small"
+                        disabled={operationLoading}
+                        onClick={() =>
+                          run(async () => {
+                            await api("/balance-checkpoints", "POST", {
+                              amount: closingBalance.amount,
+                              date: closingBalance.date,
+                              label: "Statement closing balance",
+                              source: "statement",
+                            });
+                            setClosingBalanceSaved(true);
+                            return "Saved as your actual balance — see the Dashboard reality check.";
+                          })
+                        }
+                      >
+                        Use as actual balance
+                      </Button>
+                    )
+                  }
+                >
+                  This statement&apos;s closing balance is{" "}
+                  <strong>
+                    {new Intl.NumberFormat("en-IN", {
+                      style: "currency",
+                      currency: "INR",
+                      minimumFractionDigits: 2,
+                    }).format(closingBalance.amount)}
+                  </strong>{" "}
+                  on {closingBalance.date}.
+                  {closingBalanceSaved
+                    ? " Saved — the Dashboard now compares it with your recorded transactions."
+                    : " Save it so the Dashboard can reconcile recorded transactions against your real bank balance."}
+                </Alert>
+              )}
               <Stack spacing={1}>
                 <FormControlLabel
                   control={
@@ -903,7 +948,9 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
                       .map((row) => ({ label: row.label, category: row.category, kind: row.kind }));
                     const cleanRows = rows.map((row) =>
                       Object.fromEntries(
-                        Object.entries(row).filter(([key]) => !key.startsWith("_")),
+                        Object.entries(row).filter(
+                          ([key]) => !key.startsWith("_") && key !== "balance",
+                        ),
                       ),
                     );
                     const result = await api("/import/commit", "POST", { rows: cleanRows });
