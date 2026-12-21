@@ -20,7 +20,7 @@ This is a starter MVP, not a production-certified large-scale product. No real f
 - Billing cycles: configure closing/due days 1–28, enter statement totals and minimums, record partial repayments. Repayments create ledger entries; do not enter them twice. Confirm actual issuer due dates; no interest calculation or bank integration.
 - Reminders: manual due dates and automatic card-bill reminders, checked every minute when RUN_REMINDERS=true. SMTP_URL and MAIL_FROM required. Delivery is best-effort, may repeat after a worker crash, and paid bills are not automatically suppressed.
 - Statement import: PDF up to 5 MB, first 100 pages, only text lines formatted DD/MM/YYYY description amount DR/CR. Review and correct all rows before committing. No OCR or universal bank support. Identical rows can be deduplicated even if legitimately repeated; check imported counts. Credits may be refunds, not income.
-- AI assistant: configure `AI_PROVIDER=gemini` (default), `GEMINI_API_KEY` and `GEMINI_MODEL=gemini-2.5-flash`; explicit consent sends six-month category totals and the question, not raw PDFs. To switch providers, change only `AI_PROVIDER` to `openai` and set `OPENAI_API_KEY`/`OPENAI_MODEL`. Guidance only; no financial actions.
+- AI assistant: configure `AI_PROVIDER=gemini` (default), `GEMINI_API_KEY` and `GEMINI_MODEL=gemini-3.5-flash-lite`; explicit consent sends six-month category totals and the question, not raw PDFs. To switch providers, change only `AI_PROVIDER` to `openai` and set `OPENAI_API_KEY`/`OPENAI_MODEL`. Guidance only; no financial actions.
 - Password recovery: configure SMTP and PUBLIC_URL. Reset links expire in 30 minutes, are single-use, and invalidate existing sessions. Use HTTPS in production.
 
 ## Deployment starter

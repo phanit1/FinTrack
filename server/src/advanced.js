@@ -45,7 +45,7 @@ async function generateAiText({ systemPrompt, userPrompt, maxTokens = 600, json 
   const model =
     process.env.AI_MODEL ||
     (provider === "gemini" ? process.env.GEMINI_MODEL : process.env.OPENAI_MODEL) ||
-    (provider === "gemini" ? "gemini-2.5-flash" : "gpt-4.1-mini");
+    (provider === "gemini" ? "gemini-3.5-flash-lite" : "gpt-4.1-mini");
 
   if (provider === "gemini") {
     if (!process.env.GEMINI_API_KEY)
