@@ -14,8 +14,10 @@ import AssessmentIcon from "@mui/icons-material/Assessment";
 import MenuIcon from "@mui/icons-material/Menu";
 import RepeatIcon from "@mui/icons-material/Repeat";
 import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
+import TrendingUpIcon from "@mui/icons-material/TrendingUp";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import {
+  useTheme,
   Alert,
   Autocomplete,
   Avatar,
@@ -208,102 +210,345 @@ async function api(path: string, method = "GET", body?: unknown) {
   return data;
 }
 
-const makeTheme = (mode: "light" | "dark") =>
-  createTheme({
-  palette: {
-    mode,
-    primary: { main: "#176b60", dark: "#0d4b43", contrastText: "#fff" },
-    secondary: { main: "#e98a62" },
-    success: { main: "#2f9d72" },
-    info: { main: "#3e9dc4" },
-    background:
-      mode === "dark"
-        ? { default: "#0e1a18", paper: "#162622" }
-        : { default: "#f5f8f7", paper: "#fff" },
-    text:
-      mode === "dark"
-        ? { primary: "#e8f2ef", secondary: "#a7bfb8" }
-        : { primary: "#17312e", secondary: "#60736f" },
-    divider: mode === "dark" ? "rgba(255,255,255,.12)" : "rgba(23,49,46,.12)",
-  },
-  shape: { borderRadius: 16 },
-  typography: {
-    fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif",
-    h4: { fontWeight: 800, letterSpacing: "-0.03em" },
-    h5: { fontWeight: 750 },
-    h6: { fontWeight: 700 },
-  },
-  components: {
-    MuiButton: {
-      defaultProps: { disableElevation: true },
-      styleOverrides: {
-        root: {
-          borderRadius: 12,
-          textTransform: "none",
-          fontWeight: 750,
-          transition: "transform .2s ease, box-shadow .2s ease",
+// Premium fintech palette: deep ink navy, emerald/teal and gold.
+const GRADIENT = "linear-gradient(120deg,#0b8f6e 0%,#0ea5a4 52%,#d4a72c 130%)";
+const GRADIENT_DARK = "linear-gradient(120deg,#0a7a5e 0%,#0b8f8e 52%,#b98a1f 130%)";
+const INK_GRADIENT =
+  "radial-gradient(600px 300px at 85% -10%,rgba(212,167,44,.35),transparent 60%),radial-gradient(700px 380px at -10% 110%,rgba(14,165,164,.45),transparent 60%),linear-gradient(125deg,#06121f 0%,#0a2436 48%,#0b4f43 100%)";
+const CHART_COLORS = ["#0ea47a", "#d4a72c", "#0ea5a4", "#7c6bd6", "#e2725b", "#3e7cb1", "#94a33c"];
+const chartTooltipStyle = (mode: "light" | "dark") => ({
+  borderRadius: 14,
+  border: mode === "dark" ? "1px solid rgba(255,255,255,.16)" : "1px solid rgba(10,36,54,.12)",
+  background: mode === "dark" ? "rgba(9,25,40,.92)" : "rgba(255,255,255,.94)",
+  color: mode === "dark" ? "#eef6f3" : "#0a2436",
+  boxShadow: "0 18px 40px rgba(4,18,30,.28)",
+  backdropFilter: "blur(10px)",
+  fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif",
+  fontSize: 13,
+});
+
+function LogoMark({ size = 42 }: { size?: number }) {
+  return (
+    <Box
+      aria-hidden="true"
+      sx={{
+        width: size,
+        height: size,
+        flexShrink: 0,
+        display: "grid",
+        placeItems: "center",
+        borderRadius: `${Math.round(size * 0.32)}px`,
+        color: "#fff",
+        background: GRADIENT,
+        boxShadow: "0 10px 24px rgba(11,143,110,.45),inset 0 1px 0 rgba(255,255,255,.45)",
+        position: "relative",
+        overflow: "hidden",
+        "&::after": {
+          content: '""',
+          position: "absolute",
+          inset: 0,
+          background: "linear-gradient(160deg,rgba(255,255,255,.35),transparent 55%)",
         },
-        contained: {
-          background: "linear-gradient(135deg,#176b60,#2b8b7c)",
-          "&:hover": {
-            background: "linear-gradient(135deg,#0d4b43,#176b60)",
-            transform: "translateY(-1px)",
-            boxShadow: "0 8px 18px rgba(23,107,96,.22)",
+      }}
+    >
+      <TrendingUpIcon sx={{ fontSize: size * 0.58, position: "relative", zIndex: 1 }} />
+    </Box>
+  );
+}
+
+const makeTheme = (mode: "light" | "dark") => {
+  const dark = mode === "dark";
+  return createTheme({
+    palette: {
+      mode,
+      primary: {
+        main: dark ? "#2fd3a3" : "#0b8f6e",
+        light: dark ? "#6ee7c8" : "#0ea47a",
+        dark: dark ? "#6ee7c8" : "#076b52",
+        contrastText: "#ffffff",
+      },
+      secondary: {
+        main: dark ? "#e9c46a" : "#b98a1f",
+        light: "#f2d488",
+        dark: "#96700f",
+        contrastText: "#1a1405",
+      },
+      success: { main: dark ? "#34d399" : "#0e9f6e" },
+      info: { main: dark ? "#38c8c8" : "#0e8fa3" },
+      warning: { main: dark ? "#f0b84b" : "#c47f12" },
+      error: { main: dark ? "#fb7185" : "#d92d4e" },
+      background: dark
+        ? { default: "#06121f", paper: "#0c2133" }
+        : { default: "#f4f1e9", paper: "#fffdf8" },
+      text: dark
+        ? { primary: "#eef6f3", secondary: "#a9c2bb" }
+        : { primary: "#0a2436", secondary: "#54686e" },
+      divider: dark ? "rgba(190,230,215,.14)" : "rgba(10,36,54,.12)",
+      action: {
+        hover: dark ? "rgba(47,211,163,.10)" : "rgba(11,143,110,.07)",
+        selected: dark ? "rgba(47,211,163,.18)" : "rgba(11,143,110,.13)",
+      },
+    },
+    shape: { borderRadius: 18 },
+    typography: {
+      fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif",
+      h3: { fontFamily: "Sora, Inter, sans-serif", fontWeight: 800, letterSpacing: "-0.03em" },
+      h4: { fontFamily: "Sora, Inter, sans-serif", fontWeight: 800, letterSpacing: "-0.03em" },
+      h5: { fontFamily: "Sora, Inter, sans-serif", fontWeight: 750, letterSpacing: "-0.02em" },
+      h6: { fontFamily: "Sora, Inter, sans-serif", fontWeight: 700, letterSpacing: "-0.01em" },
+      subtitle1: { fontWeight: 700 },
+      button: { fontWeight: 750, letterSpacing: ".01em" },
+    },
+    components: {
+      MuiCssBaseline: {
+        styleOverrides: {
+          body: {
+            background: dark
+              ? "radial-gradient(900px 520px at 92% -8%,rgba(212,167,44,.16),transparent 60%),radial-gradient(1000px 640px at -12% 108%,rgba(14,165,164,.22),transparent 60%),radial-gradient(700px 500px at 55% 45%,rgba(11,143,110,.10),transparent 65%),linear-gradient(150deg,#06121f 0%,#081a2a 55%,#07231f 100%)"
+              : "radial-gradient(900px 520px at 92% -8%,rgba(212,167,44,.20),transparent 60%),radial-gradient(1000px 640px at -12% 108%,rgba(14,165,164,.16),transparent 60%),radial-gradient(700px 500px at 55% 45%,rgba(11,143,110,.08),transparent 65%),linear-gradient(150deg,#f7f3ea 0%,#eef4ef 55%,#e9f2ee 100%)",
+            backgroundAttachment: "fixed",
+          },
+          "@keyframes ftFadeUp": {
+            from: { opacity: 0, transform: "translateY(14px)" },
+            to: { opacity: 1, transform: "translateY(0)" },
+          },
+          "@keyframes ftFloat": {
+            "0%,100%": { transform: "translateY(0)" },
+            "50%": { transform: "translateY(-8px)" },
+          },
+          ".MuiCard-root": { animation: "ftFadeUp .55s cubic-bezier(.22,.8,.32,1) both" },
+          ":focus-visible": {
+            outline: `3px solid ${dark ? "rgba(233,196,106,.85)" : "rgba(185,138,31,.75)"}`,
+            outlineOffset: 2,
+          },
+          "*": { scrollbarWidth: "thin", scrollbarColor: dark ? "#1d4a44 transparent" : "#b9c9bf transparent" },
+          "*::-webkit-scrollbar": { width: "6px", height: "6px" },
+          "*::-webkit-scrollbar-track": { background: "transparent" },
+          "*::-webkit-scrollbar-thumb": {
+            backgroundColor: dark ? "#1d4a44" : "#b9c9bf",
+            borderRadius: "999px",
+          },
+          "::selection": { backgroundColor: dark ? "#14532d" : "#f2d488", color: dark ? "#eef6f3" : "#0a2436" },
+          "@media (prefers-reduced-motion: reduce)": {
+            "*,*::before,*::after": {
+              animationDuration: ".01ms !important",
+              animationIterationCount: "1 !important",
+              transitionDuration: ".01ms !important",
+              scrollBehavior: "auto !important",
+            },
           },
         },
       },
-    },
-    MuiTextField: { defaultProps: { fullWidth: true, size: "small" } },
-    MuiCard: {
-      styleOverrides: {
-        root: {
-          border: mode === "dark" ? "1px solid rgba(255,255,255,.1)" : "1px solid #e2ece9",
-          borderRadius: 20,
-          boxShadow: "0 12px 34px rgba(23,49,46,.07)",
+      MuiButton: {
+        defaultProps: { disableElevation: true },
+        styleOverrides: {
+          root: {
+            borderRadius: 14,
+            textTransform: "none",
+            fontWeight: 750,
+            transition: "transform .2s ease,box-shadow .25s ease,background .25s ease",
+            "&:active": { transform: "translateY(0) scale(.98)" },
+          },
+          containedPrimary: {
+            background: GRADIENT,
+            color: "#fff",
+            boxShadow: "0 12px 26px rgba(11,143,110,.35),inset 0 1px 0 rgba(255,255,255,.35)",
+            "&:hover": {
+              background: GRADIENT_DARK,
+              transform: "translateY(-1px)",
+              boxShadow: "0 16px 32px rgba(11,143,110,.42),inset 0 1px 0 rgba(255,255,255,.35)",
+            },
+          },
+          outlined: {
+            borderColor: dark ? "rgba(47,211,163,.5)" : "rgba(11,143,110,.45)",
+            "&:hover": {
+              borderColor: dark ? "#2fd3a3" : "#0b8f6e",
+              background: dark ? "rgba(47,211,163,.10)" : "rgba(11,143,110,.06)",
+            },
+          },
+        },
+      },
+      MuiTextField: { defaultProps: { fullWidth: true, size: "small" } },
+      MuiOutlinedInput: {
+        styleOverrides: {
+          root: {
+            borderRadius: 14,
+            background: dark ? "rgba(255,255,255,.03)" : "rgba(255,255,255,.65)",
+            transition: "box-shadow .2s ease,border-color .2s ease",
+            "&:hover .MuiOutlinedInput-notchedOutline": {
+              borderColor: dark ? "rgba(47,211,163,.6)" : "rgba(11,143,110,.55)",
+            },
+            "&.Mui-focused": {
+              boxShadow: dark
+                ? "0 0 0 4px rgba(47,211,163,.18),0 10px 24px rgba(0,0,0,.25)"
+                : "0 0 0 4px rgba(11,143,110,.14),0 10px 24px rgba(10,36,54,.10)",
+            },
+            "&.Mui-focused .MuiOutlinedInput-notchedOutline": {
+              borderColor: dark ? "#2fd3a3" : "#0b8f6e",
+              borderWidth: 1.5,
+            },
+          },
+        },
+      },
+      MuiCard: {
+        styleOverrides: {
+          root: {
+            borderRadius: 24,
+            border: dark ? "1px solid rgba(190,230,215,.14)" : "1px solid rgba(10,36,54,.09)",
+            background: dark
+              ? "linear-gradient(160deg,rgba(21,48,70,.88),rgba(10,30,46,.92))"
+              : "linear-gradient(160deg,rgba(255,253,248,.96),rgba(250,247,238,.92))",
+            backdropFilter: "blur(14px)",
+            boxShadow: dark
+              ? "0 24px 50px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.07)"
+              : "0 20px 44px rgba(10,36,54,.10),0 4px 14px rgba(10,36,54,.05),inset 0 1px 0 rgba(255,255,255,.9)",
+            transition: "transform .3s ease,box-shadow .3s ease,border-color .3s ease",
+            "&:hover": {
+              transform: "translateY(-2px)",
+              boxShadow: dark
+                ? "0 30px 60px rgba(0,0,0,.5),0 0 0 1px rgba(47,211,163,.22),inset 0 1px 0 rgba(255,255,255,.08)"
+                : "0 26px 54px rgba(10,36,54,.14),0 0 0 1px rgba(212,167,44,.35),inset 0 1px 0 rgba(255,255,255,.9)",
+            },
+          },
+        },
+      },
+      MuiPaper: {
+        styleOverrides: {
+          root: { backgroundImage: "none", borderRadius: 20 },
+        },
+      },
+      MuiDialog: {
+        styleOverrides: {
+          paper: {
+            borderRadius: 28,
+            border: dark ? "1px solid rgba(190,230,215,.18)" : "1px solid rgba(10,36,54,.10)",
+            background: dark
+              ? "linear-gradient(165deg,rgba(22,52,76,.97),rgba(9,28,44,.98))"
+              : "linear-gradient(165deg,#fffdf8,#faf5ea)",
+            boxShadow: "0 40px 90px rgba(3,14,24,.45)",
+            backdropFilter: "blur(16px)",
+          },
+        },
+      },
+      MuiChip: {
+        styleOverrides: {
+          root: { fontWeight: 750, borderRadius: 999 },
+          colorSecondary: {
+            background: "linear-gradient(120deg,#d4a72c,#e9c46a)",
+            color: "#241a04",
+          },
+        },
+      },
+      MuiLinearProgress: {
+        styleOverrides: {
+          root: {
+            borderRadius: 999,
+            backgroundColor: dark ? "rgba(255,255,255,.10)" : "rgba(10,36,54,.10)",
+            overflow: "hidden",
+            "&.MuiLinearProgress-colorError .MuiLinearProgress-bar": { background: "linear-gradient(90deg,#d92d4e,#fb7185)" },
+            "&.MuiLinearProgress-colorSuccess .MuiLinearProgress-bar": { background: "linear-gradient(90deg,#0e9f6e,#34d399)" },
+            "&.MuiLinearProgress-colorInfo .MuiLinearProgress-bar": { background: "linear-gradient(90deg,#0e8fa3,#38c8c8)" },
+          },
+          bar: { borderRadius: 999, background: GRADIENT },
+        },
+      },
+      MuiTableHead: {
+        styleOverrides: {
+          root: {
+            "& .MuiTableCell-root": {
+              fontFamily: "Sora, Inter, sans-serif",
+              fontWeight: 750,
+              fontSize: 12,
+              letterSpacing: ".06em",
+              textTransform: "uppercase",
+              color: dark ? "#9fd8c6" : "#076b52",
+              background: dark ? "rgba(47,211,163,.08)" : "rgba(11,143,110,.06)",
+              borderBottom: dark ? "1px solid rgba(190,230,215,.18)" : "1px solid rgba(10,36,54,.12)",
+            },
+          },
+        },
+      },
+      MuiTableRow: {
+        styleOverrides: {
+          root: {
+            transition: "background .18s ease",
+            "&:hover": { background: dark ? "rgba(47,211,163,.06)" : "rgba(11,143,110,.045)" },
+          },
+        },
+      },
+      MuiFab: {
+        styleOverrides: {
+          root: {
+            background: GRADIENT,
+            color: "#fff",
+            boxShadow: "0 18px 38px rgba(11,143,110,.5),inset 0 1px 0 rgba(255,255,255,.4)",
+            transition: "transform .25s ease,box-shadow .25s ease",
+            "&:hover": { background: GRADIENT_DARK, transform: "translateY(-2px) scale(1.04)" },
+          },
+        },
+      },
+      MuiBottomNavigation: {
+        styleOverrides: {
+          root: {
+            background: "transparent",
+            height: 68,
+            "& .MuiBottomNavigationAction-root": {
+              color: dark ? "#8fb3a9" : "#6b7f7a",
+              borderRadius: 16,
+              margin: "6px 2px",
+              transition: "color .2s ease,background .2s ease,transform .2s ease",
+              "&.Mui-selected": {
+                color: dark ? "#6ee7c8" : "#076b52",
+                background: dark
+                  ? "linear-gradient(160deg,rgba(47,211,163,.22),rgba(212,167,44,.14))"
+                  : "linear-gradient(160deg,rgba(11,143,110,.14),rgba(212,167,44,.18))",
+                "& .MuiBottomNavigationAction-label": { fontWeight: 800 },
+              },
+            },
+          },
+        },
+      },
+      MuiAlert: {
+        styleOverrides: {
+          root: { borderRadius: 16, backdropFilter: "blur(8px)" },
+          outlinedSuccess: { borderColor: dark ? "rgba(52,211,153,.55)" : "rgba(14,159,110,.5)" },
+        },
+      },
+      MuiAvatar: {
+        styleOverrides: {
+          root: { fontFamily: "Sora, Inter, sans-serif", fontWeight: 800 },
+        },
+      },
+      MuiPaginationItem: {
+        styleOverrides: {
+          root: {
+            borderRadius: 12,
+            fontWeight: 700,
+            "&.Mui-selected": { background: GRADIENT, color: "#fff" },
+          },
+        },
+      },
+      MuiSnackbarContent: {
+        styleOverrides: {
+          root: {
+            borderRadius: 16,
+            background: dark ? "rgba(10,36,54,.95)" : "#0a2436",
+            color: "#eef6f3",
+            boxShadow: "0 22px 48px rgba(3,14,24,.4)",
+            border: "1px solid rgba(212,167,44,.4)",
+            fontWeight: 650,
+          },
+        },
+      },
+      MuiSkeleton: {
+        styleOverrides: {
+          root: { borderRadius: 14, backgroundColor: dark ? "rgba(255,255,255,.08)" : "rgba(10,36,54,.08)" },
         },
       },
     },
-    MuiPaper: {
-      styleOverrides: {
-        root: {
-          backgroundImage: "none",
-          borderRadius: 16,
-        },
-      },
-    },
-    MuiCssBaseline: {
-      styleOverrides: {
-        body: {
-          background:
-            mode === "dark"
-              ? "radial-gradient(circle at 90% 0%, rgba(62,157,196,.14), transparent 28rem), linear-gradient(135deg,#0e1a18 0%,#122420 100%)"
-              : "radial-gradient(circle at 90% 0%, rgba(62,157,196,.10), transparent 28rem), linear-gradient(135deg,#f5f8f7 0%,#eef7f3 100%)",
-        },
-        "*": {
-          scrollbarWidth: "thin",
-          scrollbarColor: "#a9c4bc transparent",
-        },
-        "*::-webkit-scrollbar": {
-          width: "6px",
-          height: "6px",
-        },
-        "*::-webkit-scrollbar-track": {
-          background: "transparent",
-        },
-        "*::-webkit-scrollbar-thumb": {
-          backgroundColor: "#a9c4bc",
-          borderRadius: "999px",
-          border: "1px solid transparent",
-          backgroundClip: "padding-box",
-        },
-        "*::-webkit-scrollbar-thumb:hover": {
-          backgroundColor: "#7fa99d",
-        },
-        "::selection": { backgroundColor: "#bfe5dc", color: "#0d4b43" },
-      },
-    },
-  },
   });
+};
+
 
 const pages: Record<string, string[]> = {
   Transactions: [
@@ -420,8 +665,8 @@ function Navigation({
                     width: 25,
                     height: 25,
                     borderRadius: 1.5,
-                    bgcolor: isOpen ? "secondary.main" : "rgba(255,255,255,.1)",
-                    color: isOpen ? "#fff" : "rgba(255,255,255,.7)",
+                    background: isOpen ? "linear-gradient(135deg,#d4a72c,#e9c46a)" : "rgba(255,255,255,.1)",
+                    color: isOpen ? "#241a04" : "rgba(255,255,255,.7)",
                     fontSize: 10,
                     fontWeight: 900,
                   }}
@@ -469,15 +714,27 @@ function Navigation({
                         bgcolor: "rgba(255,255,255,.07)",
                         color: "#fff",
                       },
+                      "&::before": {
+                        content: '""',
+                        position: "absolute",
+                        left: 0,
+                        top: "22%",
+                        bottom: "22%",
+                        width: 3,
+                        borderRadius: 999,
+                        background: "linear-gradient(180deg,#e9c46a,#0ea47a)",
+                        opacity: 0,
+                        transition: "opacity .2s ease",
+                      },
                       "&.Mui-selected": {
-                        bgcolor: "#2f8c80",
-                        background: "#2f8c80",
+                        background: "linear-gradient(115deg,rgba(14,164,122,.85),rgba(14,165,164,.55) 60%,rgba(212,167,44,.5))",
                         color: "#fff",
-                        borderColor: "#2f8c80",
+                        borderColor: "rgba(233,196,106,.45)",
+                        boxShadow: "0 12px 26px rgba(11,143,110,.4)",
+                        "&::before": { opacity: 1 },
                       },
                       "&.Mui-selected:hover": {
-                        bgcolor: "#2f8c80",
-                        background: "#2f8c80",
+                        background: "linear-gradient(115deg,rgba(14,164,122,.95),rgba(14,165,164,.65) 60%,rgba(212,167,44,.6))",
                       },
                     }}
                   >
@@ -511,11 +768,22 @@ function StatCard({
     <Card
       sx={{
         height: "100%",
+        position: "relative",
+        overflow: "hidden",
+        "&::before": {
+          content: '""',
+          position: "absolute",
+          inset: "0 0 auto 0",
+          height: 4,
+          background: warm
+            ? "linear-gradient(90deg,#d4a72c,#e2725b)"
+            : "linear-gradient(90deg,#0b8f6e,#0ea5a4,#d4a72c)",
+        },
         background: warm
           ? (theme) =>
               theme.palette.mode === "dark"
-                ? "linear-gradient(135deg,rgba(233,138,98,.18),rgba(255,255,255,.02))"
-                : "linear-gradient(135deg,#fff7f2,#fff)"
+                ? "linear-gradient(150deg,rgba(212,167,44,.20),rgba(10,30,46,.92) 65%)"
+                : "linear-gradient(150deg,#fdf3d8,#fffdf8 65%)"
           : undefined,
       }}
     >
@@ -556,7 +824,8 @@ function ReportsView({
   repayments: number;
   budget: number;
 }) {
-  const colors = ["#176b60", "#3e9dc4", "#e98a62", "#7c6bd6", "#d9a441", "#5c8d89"];
+  const theme = useTheme();
+  const colors = CHART_COLORS;
   const ranked = [...chart].sort((a, b) => b.spent - a.spent);
   const spentCategories = ranked.filter((row) => row.spent > 0);
   const totalSpent = spentCategories.reduce((sum, row) => sum + row.spent, 0);
@@ -568,7 +837,7 @@ function ReportsView({
         sx={{
           overflow: "hidden",
           color: "white",
-          background: "linear-gradient(120deg,#123e39 0%,#176b60 58%,#3e9dc4 100%)",
+          background: INK_GRADIENT, boxShadow: "0 30px 60px rgba(4,18,30,.35)",
           position: "relative",
         }}
       >
@@ -592,11 +861,11 @@ function ReportsView({
 
       <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))", gap: 2 }}>
         {[
-          ["Total spending", spending, "rgba(233,138,98,.14)"],
-          ["Card repayments", repayments, "rgba(62,157,196,.14)"],
-          ["Budget remaining", remaining, remaining < 0 ? "rgba(211,47,47,.14)" : "rgba(47,157,114,.14)"],
+          ["Total spending", spending, "linear-gradient(150deg,rgba(212,167,44,.22),rgba(212,167,44,.06))"],
+          ["Card repayments", repayments, "linear-gradient(150deg,rgba(14,165,164,.20),rgba(14,165,164,.05))"],
+          ["Budget remaining", remaining, remaining < 0 ? "linear-gradient(150deg,rgba(217,45,78,.18),rgba(217,45,78,.05))" : "linear-gradient(150deg,rgba(14,164,122,.22),rgba(14,164,122,.05))"],
         ].map(([label, value, background]) => (
-          <Card key={String(label)} sx={{ background, border: "none", boxShadow: "0 14px 30px rgba(23,49,46,.08)" }}>
+          <Card key={String(label)} sx={{ background, border: "none", boxShadow: "0 18px 38px rgba(4,18,30,.14)" }}>
             <CardContent>
               <Typography variant="body2" color="text.secondary">{String(label)}</Typography>
               <Typography variant="h5" sx={{ mt: 1, fontWeight: 850 }}>{money(Number(value))}</Typography>
@@ -618,7 +887,7 @@ function ReportsView({
                   <Pie data={spentCategories} dataKey="spent" nameKey="category" innerRadius={74} outerRadius={112} paddingAngle={3}>
                     {spentCategories.map((row, index) => <Cell key={row.category} fill={colors[index % colors.length]} />)}
                   </Pie>
-                  <ChartTooltip formatter={(value) => money(Number(value))} />
+                  <ChartTooltip formatter={(value) => money(Number(value))} contentStyle={chartTooltipStyle(theme.palette.mode)} cursor={{ fill: "rgba(14,164,122,.08)" }} />
                   <Legend verticalAlign="bottom" height={48} />
                 </PieChart>
               </ResponsiveContainer>
@@ -638,10 +907,10 @@ function ReportsView({
                 <BarChart data={ranked.slice(0, 8)} layout="vertical" margin={{ left: 12, right: 18 }}>
                   <XAxis type="number" tickFormatter={(value) => `₹${Number(value) / 1000}k`} />
                   <YAxis type="category" dataKey="category" width={112} tick={{ fontSize: 11 }} />
-                  <ChartTooltip formatter={(value) => money(Number(value))} />
+                  <ChartTooltip formatter={(value) => money(Number(value))} contentStyle={chartTooltipStyle(theme.palette.mode)} cursor={{ fill: "rgba(14,164,122,.08)" }} />
                   <Legend />
-                  <Bar dataKey="limit" name="Budget" fill="#b9d8d1" radius={[0, 6, 6, 0]} />
-                  <Bar dataKey="spent" name="Spent" fill="#176b60" radius={[0, 6, 6, 0]} />
+                  <Bar dataKey="limit" name="Budget" fill="#cdb271" radius={[0, 6, 6, 0]} />
+                  <Bar dataKey="spent" name="Spent" fill="#0b8f6e" radius={[0, 6, 6, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             ) : (
@@ -1028,18 +1297,18 @@ function App({
           display: "grid",
           placeItems: "center",
           px: 2,
-          background: mode === "dark" ? "linear-gradient(135deg,#0e1a18,#162622)" : "linear-gradient(135deg,#e7f2ef,#fdfaf7)",
+          background:
+            "radial-gradient(800px 480px at 85% -10%,rgba(212,167,44,.38),transparent 60%),radial-gradient(900px 560px at -10% 110%,rgba(14,165,164,.5),transparent 60%),linear-gradient(140deg,#06121f 0%,#0a2436 52%,#0b4f43 100%)",
+          py: 4,
         }}
       >
         <Card sx={{ width: "100%", maxWidth: 430 }}>
           <CardContent sx={{ p: { xs: 3, sm: 5 } }}>
             <Stack spacing={2.5}>
               <Stack direction="row" spacing={1.5} alignItems="center">
-                <Avatar sx={{ bgcolor: "primary.main", fontWeight: 800 }}>
-                  F
-                </Avatar>
+<LogoMark size={52} />
                 <Box>
-                  <Typography variant="h5">FinTrack AI</Typography>
+                  <Typography variant="h5">FinTrack <Box component="span" sx={{ background: GRADIENT, WebkitBackgroundClip: "text", backgroundClip: "text", color: "transparent" }}>AI</Box></Typography>
                   <Typography variant="body2" color="text.secondary">
                     Your money, organized.
                   </Typography>
@@ -1145,7 +1414,7 @@ function App({
           height: "100vh",
           flexShrink: 0,
           p: { xs: 2, md: 2.25 },
-          background: "linear-gradient(180deg,#123e39 0%,#0d302d 100%)",
+          background: "radial-gradient(420px 260px at 110% -5%,rgba(212,167,44,.28),transparent 60%),radial-gradient(460px 340px at -20% 108%,rgba(14,165,164,.35),transparent 60%),linear-gradient(185deg,#081c2e 0%,#0a2436 45%,#07332b 100%)",
           color: "white",
           borderRight: "1px solid rgba(255,255,255,.08)",
           display: { xs: "none", md: "flex" },
@@ -1161,13 +1430,9 @@ function App({
           alignItems="center"
           sx={{ mb: 2.5, px: 1, py: 1.25, borderRadius: 3, bgcolor: "rgba(255,255,255,.07)" }}
         >
-          <Avatar
-            sx={{ bgcolor: "secondary.main", color: "white", fontWeight: 800 }}
-          >
-            F
-          </Avatar>
+<LogoMark size={44} />
           <Box>
-            <Typography variant="h6">FinTrack AI</Typography>
+            <Typography variant="h6" sx={{ color: "#fff" }}>FinTrack <Box component="span" sx={{ background: "linear-gradient(100deg,#6ee7c8,#e9c46a)", WebkitBackgroundClip: "text", backgroundClip: "text", color: "transparent" }}>AI</Box></Typography>
             <Typography variant="caption" sx={{ opacity: 0.7 }}>
               Personal finance
             </Typography>
@@ -1179,7 +1444,7 @@ function App({
         <Divider sx={{ my: 2, borderColor: "rgba(255,255,255,.16)" }} />
         <Stack direction="row" alignItems="center" spacing={1.25} sx={{ px: 0.75 }}>
           <Avatar
-            sx={{ width: 36, height: 36, bgcolor: "#2f6b57", color: "#fff", fontSize: 13, fontWeight: 800 }}
+            sx={{ width: 36, height: 36, background: GRADIENT, color: "#fff", fontSize: 13, fontWeight: 800, boxShadow: "0 8px 18px rgba(11,143,110,.45)" }}
           >
             {(user || "U").slice(0, 1).toUpperCase()}
           </Avatar>
@@ -1217,8 +1482,9 @@ function App({
           justifyContent: "space-between",
           px: 1.5,
           py: 1,
-          bgcolor: "#143b37",
+          background: "linear-gradient(115deg,#081c2e,#0b4f43)",
           color: "white",
+          boxShadow: "0 14px 34px rgba(4,18,30,.35)",
           position: "sticky",
           top: 0,
           zIndex: 1100,
@@ -1226,10 +1492,8 @@ function App({
         }}
       >
         <Stack direction="row" spacing={1} alignItems="center">
-          <Avatar sx={{ width: 34, height: 34, bgcolor: "secondary.main", fontWeight: 800 }}>
-            F
-          </Avatar>
-          <Typography fontWeight={800}>FinTrack AI</Typography>
+          <LogoMark size={36} />
+          <Typography fontWeight={800} sx={{ fontFamily: "Sora, Inter, sans-serif" }}>FinTrack <Box component="span" sx={{ background: "linear-gradient(100deg,#6ee7c8,#e9c46a)", WebkitBackgroundClip: "text", backgroundClip: "text", color: "transparent" }}>AI</Box></Typography>
         </Stack>
         <Stack direction="row" alignItems="center">
           <IconButton aria-label="Toggle dark mode" onClick={toggleMode} sx={{ color: "white" }}>
@@ -1244,7 +1508,7 @@ function App({
         anchor="left"
         open={mobileMenuOpen}
         onClose={() => setMobileMenuOpen(false)}
-        PaperProps={{ sx: { width: "min(84vw, 300px)", bgcolor: "#143b37", color: "white", p: 2, display: "flex", flexDirection: "column" } }}
+        PaperProps={{ sx: { width: "min(84vw, 300px)", background: "radial-gradient(420px 260px at 110% -5%,rgba(212,167,44,.28),transparent 60%),linear-gradient(185deg,#081c2e,#07332b)", color: "white", p: 2, display: "flex", flexDirection: "column", borderRadius: "0 26px 26px 0" } }}
       >
         <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
           <Typography fontWeight={800}>Navigation</Typography>
@@ -1257,7 +1521,7 @@ function App({
         </Box>
         <Divider sx={{ my: 2, borderColor: "rgba(255,255,255,.16)" }} />
         <Stack direction="row" alignItems="center" spacing={1.25} sx={{ px: 0.5 }}>
-          <Avatar sx={{ width: 36, height: 36, bgcolor: "#2f6b57", color: "#fff", fontSize: 13, fontWeight: 800 }}>
+          <Avatar sx={{ width: 36, height: 36, background: GRADIENT, color: "#fff", fontSize: 13, fontWeight: 800, boxShadow: "0 8px 18px rgba(11,143,110,.45)" }}>
             {(user || "U").slice(0, 1).toUpperCase()}
           </Avatar>
           <Box sx={{ minWidth: 0, flex: 1 }}>
@@ -1310,7 +1574,7 @@ function App({
           sx={{ mb: 3 }}
         >
           <Box>
-            <Typography variant="h4">{page}</Typography>
+            <Typography variant="h4" sx={{ background: mode === "dark" ? "linear-gradient(100deg,#eef6f3,#6ee7c8 60%,#e9c46a)" : "linear-gradient(100deg,#0a2436,#076b52 60%,#b98a1f)", WebkitBackgroundClip: "text", backgroundClip: "text", color: "transparent", width: "fit-content" }}>{page}</Typography>
             <Typography color="text.secondary">
               A clear view of your financial picture.
             </Typography>
@@ -1339,10 +1603,10 @@ function App({
                     "& .MuiOutlinedInput-root": {
                       borderRadius: 3,
                       bgcolor: "background.paper",
-                      boxShadow: "0 6px 18px rgba(23,49,46,.08)",
-                      "&:hover": { boxShadow: "0 8px 22px rgba(23,49,46,.14)" },
+                      boxShadow: "0 10px 26px rgba(4,18,30,.12)",
+                      "&:hover": { boxShadow: "0 14px 30px rgba(4,18,30,.16)" },
                       "&.Mui-focused": {
-                        boxShadow: "0 0 0 3px rgba(23,107,96,.16)",
+                        boxShadow: "0 0 0 4px rgba(11,143,110,.18)",
                       },
                     },
                     "& input": { fontWeight: 700, color: "primary.dark" },
@@ -1388,9 +1652,9 @@ function App({
                 height: 40,
                 color: "primary.main",
                 bgcolor: "background.paper",
-                border: "1px solid #d8e8e3",
-                boxShadow: "0 6px 18px rgba(23,49,46,.08)",
-                "&:hover": { bgcolor: "#edf7f3", borderColor: "primary.main" },
+                border: "1px solid", borderColor: "divider",
+                boxShadow: "0 10px 26px rgba(4,18,30,.12)",
+                "&:hover": { bgcolor: "action.hover", borderColor: "primary.main" },
               }}
             >
               <InfoIcon sx={{ fontSize: 21 }} />
@@ -1421,11 +1685,21 @@ function App({
               sx={{
                 overflow: "hidden",
                 color: "white",
-                background:
-                  mode === "dark"
-                    ? "linear-gradient(120deg,rgba(233,138,98,.16) 0%,rgba(23,107,96,.28) 46%,rgba(62,157,196,.2) 100%)"
-                    : "linear-gradient(120deg,#fff7f2 0%,#f1fbf7 46%,#e8f4fb 100%)",
-                border: "1px solid rgba(23,107,96,.12)",
+                background: INK_GRADIENT,
+                border: "1px solid rgba(212,167,44,.35)",
+                boxShadow: "0 34px 70px rgba(4,18,30,.38)",
+                "&::after": {
+                  content: '""',
+                  position: "absolute",
+                  width: 340,
+                  height: 340,
+                  borderRadius: "50%",
+                  right: -120,
+                  top: -170,
+                  border: "1px solid rgba(233,196,106,.4)",
+                  boxShadow: "0 0 0 42px rgba(233,196,106,.06),0 0 0 96px rgba(14,165,164,.06)",
+                  pointerEvents: "none",
+                },
                 position: "relative",
               }}
             >
@@ -1433,17 +1707,17 @@ function App({
                 <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" alignItems={{ sm: "center" }} spacing={2}>
                   <Box>
                     <Chip label="LIVE MONEY PULSE" size="small" color="secondary" sx={{ mb: 1.25, fontWeight: 800 }} />
-                    <Typography variant="h4" color={mode === "dark" ? "text.primary" : "primary.dark"}>A calmer view of your money.</Typography>
-                    <Typography color="text.secondary" sx={{ mt: 0.75 }}>
+                    <Typography variant="h4" sx={{ color: "#fff", position: "relative", zIndex: 1 }}>A calmer view of your money.</Typography>
+                    <Typography sx={{ mt: 0.75, color: "rgba(238,246,243,.78)", position: "relative", zIndex: 1 }}>
                       Your {dayjs(`${month}-01`).format("MMMM")} snapshot, built from {filtered.length} recorded transactions.
                     </Typography>
                   </Box>
                   <Box sx={{ textAlign: { sm: "right" } }}>
-                    <Typography variant="body2" color="text.secondary">Net cash flow</Typography>
-                    <Typography variant="h4" color={mode === "dark" ? "text.primary" : "primary.dark"}>
+                    <Typography variant="body2" sx={{ color: "rgba(238,246,243,.7)", letterSpacing: ".08em", textTransform: "uppercase", fontSize: 11, fontWeight: 800 }}>Net cash flow</Typography>
+                    <Typography variant="h4" sx={{ color: "#f2d488", position: "relative", zIndex: 1 }}>
                       {money(allocatedIncome + total("borrowing") + total("transfer_in") + total("credit_review") - spending - repayments - total("transfer_out"))}
                     </Typography>
-                    <Typography variant="body2" color="text.secondary">Change the month above to explore</Typography>
+                    <Typography variant="body2" sx={{ color: "rgba(238,246,243,.7)" }}>Change the month above to explore</Typography>
                   </Box>
                 </Stack>
               </CardContent>
@@ -1512,10 +1786,10 @@ function App({
                       <CartesianGrid strokeDasharray="4 4" vertical={false} stroke="rgba(128,128,128,.25)" />
                       <XAxis dataKey="month" axisLine={false} tickLine={false} />
                       <YAxis axisLine={false} tickLine={false} tickFormatter={(value) => `₹${Number(value) / 1000}k`} width={52} />
-                      <ChartTooltip formatter={(value) => money(Number(value))} />
+                      <ChartTooltip formatter={(value) => money(Number(value))} contentStyle={chartTooltipStyle(mode)} cursor={{ fill: "rgba(14,164,122,.08)" }} />
                       <Legend />
-                      <Area type="monotone" dataKey="Income" stroke="#2f9d72" fill="rgba(47,157,114,.25)" strokeWidth={2} />
-                      <Area type="monotone" dataKey="Spending" stroke="#e98a62" fill="rgba(233,138,98,.25)" strokeWidth={2} />
+                      <Area type="monotone" dataKey="Income" stroke="#0ea47a" fill="rgba(14,164,122,.28)" strokeWidth={2.5} />
+                      <Area type="monotone" dataKey="Spending" stroke="#d4a72c" fill="rgba(212,167,44,.26)" strokeWidth={2.5} />
                     </AreaChart>
                   </ResponsiveContainer>
                 </CardContent>
@@ -1603,19 +1877,21 @@ function App({
                       <BarChart data={chart}>
                         <defs>
                           <linearGradient id="budgetGradient" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor="#80c8ba" />
-                            <stop offset="100%" stopColor="#b9e5dc" />
+                            <stop offset="0%" stopColor="#e9c46a" />
+                            <stop offset="100%" stopColor="#cdb271" />
                           </linearGradient>
                           <linearGradient id="spentGradient" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor="#176b60" />
-                            <stop offset="100%" stopColor="#54b6a1" />
+                            <stop offset="0%" stopColor="#0b8f6e" />
+                            <stop offset="100%" stopColor="#0ea5a4" />
                           </linearGradient>
                         </defs>
                         <XAxis dataKey="category" hide />
                         <YAxis axisLine={false} tickLine={false} />
-                        <CartesianGrid strokeDasharray="4 4" vertical={false} stroke="#e4efec" />
+                        <CartesianGrid strokeDasharray="4 4" vertical={false} stroke="rgba(128,150,145,.28)" />
                         <ChartTooltip
                           formatter={(value) => money(Number(value))}
+                          contentStyle={chartTooltipStyle(mode)}
+                          cursor={{ fill: "rgba(14,164,122,.08)" }}
                         />
                         <Bar
                           dataKey="limit"
@@ -1683,15 +1959,16 @@ function App({
                 overflow: "hidden",
                 background:
                   mode === "dark"
-                    ? "linear-gradient(120deg,rgba(233,138,98,.16) 0%,rgba(23,107,96,.30) 52%,rgba(62,157,196,.20) 100%)"
-                    : "linear-gradient(120deg,#fff7f2 0%,#f1fbf7 52%,#e8f4fb 100%)",
-                border: "1px solid rgba(23,107,96,.18)",
+                    ? "radial-gradient(560px 260px at 92% -20%,rgba(212,167,44,.30),transparent 60%),linear-gradient(125deg,rgba(14,164,122,.32),rgba(10,36,54,.9) 62%)"
+                    : "radial-gradient(560px 260px at 92% -20%,rgba(212,167,44,.38),transparent 60%),linear-gradient(125deg,#e7f6ef,#fff8e6 62%)",
+                border: "1px solid rgba(212,167,44,.45)",
+                boxShadow: "0 28px 58px rgba(4,18,30,.22)",
               }}
             >
               <CardContent sx={{ p: { xs: 2.5, md: 3.5 } }}>
                 <Stack spacing={1.5}>
                   <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
-                    <Avatar sx={{ bgcolor: "primary.main", width: 42, height: 42 }}>
+                    <Avatar sx={{ background: GRADIENT, width: 46, height: 46, boxShadow: "0 12px 26px rgba(11,143,110,.45)" }}>
                       <AutoAwesomeIcon />
                     </Avatar>
                     <Box sx={{ flex: 1, minWidth: 220 }}>
@@ -1999,7 +2276,11 @@ function App({
           right: 0,
           bottom: 0,
           zIndex: 1100,
-          borderRadius: "18px 18px 0 0",
+          borderRadius: "24px 24px 0 0",
+          background: mode === "dark" ? "rgba(8,26,42,.88)" : "rgba(255,253,248,.9)",
+          backdropFilter: "blur(18px)",
+          borderTop: mode === "dark" ? "1px solid rgba(190,230,215,.16)" : "1px solid rgba(10,36,54,.10)",
+          boxShadow: "0 -18px 44px rgba(4,18,30,.28)",
         }}
       >
         <BottomNavigation

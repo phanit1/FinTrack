@@ -103,7 +103,7 @@ function AssistantResponse({ text }: { text: string }) {
         p: { xs: 2, sm: 3 },
         bgcolor: "background.paper",
         borderColor: "divider",
-        boxShadow: "0 10px 28px rgba(23,107,96,.08)",
+        boxShadow: "0 16px 38px rgba(4,18,30,.16)",
       }}
     >
       <Stack spacing={1.25}>
