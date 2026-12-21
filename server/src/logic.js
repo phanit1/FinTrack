@@ -360,3 +360,101 @@ export function catchAllCategorization(tx) {
     catchAll: true,
   };
 }
+
+// --- AI provider resilience ---
+// Env values pasted into dashboards often carry stray whitespace/newlines.
+export const cleanEnv = (value) => String(value ?? "").trim();
+
+// Gemini free-tier model availability varies by project/key, so a single
+// configured model name can 404 even with a valid key. Try the configured
+// model first, then known Flash-Lite/Flash fallbacks (deduped).
+export const geminiFallbackModels = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-3.8-flash",
+];
+export function geminiModelCandidates(configured) {
+  const seen = new Set();
+  const out = [];
+  for (const model of [cleanEnv(configured), ...geminiFallbackModels]) {
+    const name = cleanEnv(model);
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    out.push(name);
+  }
+  return out;
+}
+
+// Strip anything key-like and cap length before a provider message is
+// logged or shown to the user.
+export function sanitiseProviderMessage(message) {
+  return String(message ?? "")
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, "[key]")
+    .replace(/sk-[0-9A-Za-z_-]{10,}/g, "[key]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 240);
+}
+
+// Map a provider failure to a safe, specific user message and decide
+// whether trying the next Gemini model could help. Auth failures will
+// fail on every model (no retry); model-not-found, per-model quota,
+// empty/truncated responses and provider 5xx may succeed on a fallback.
+export function aiProviderError({ provider = "Gemini", status = 0, providerMessage = "", model = "", empty = false } = {}) {
+  const detail = sanitiseProviderMessage(providerMessage);
+  const lower = detail.toLowerCase();
+  const suffix = detail ? `: ${detail}` : "";
+  const modelPart = model ? ` (model ${model})` : "";
+  if (status === 401 || status === 403 || /api key not valid|api_key_invalid|invalid api key|permission denied/.test(lower)) {
+    return {
+      kind: "auth",
+      retryNextModel: false,
+      message: `${provider} rejected the API key (${status || 403})${modelPart}. Check GEMINI_API_KEY in the server environment is the key from Google AI Studio, with no extra spaces${suffix}`,
+    };
+  }
+  if (status === 429 || /quota|rate limit|resource_exhausted|too many requests/.test(lower)) {
+    return {
+      kind: "quota",
+      retryNextModel: true,
+      message: `${provider} free-tier quota/rate limit reached (429)${modelPart}. Wait a minute (or until the daily reset) and try again${suffix}`,
+    };
+  }
+  if (
+    status === 404 ||
+    /model.*(not found|not supported|not available|does not exist)|not found.*model|unsupported model/.test(lower)
+  ) {
+    return {
+      kind: "model",
+      retryNextModel: true,
+      message: `${provider} model ${model || "(configured)"} is not available for this API key (${status || 404})${suffix}`,
+    };
+  }
+  if (empty) {
+    return {
+      kind: "empty",
+      retryNextModel: true,
+      message: `${provider} returned an empty response${modelPart}. Please try again${suffix}`,
+    };
+  }
+  if (status >= 500) {
+    return {
+      kind: "provider",
+      retryNextModel: true,
+      message: `${provider} had a temporary error (${status})${modelPart}. Please try again later${suffix}`,
+    };
+  }
+  if (status === 400) {
+    return {
+      kind: "request",
+      retryNextModel: false,
+      message: `${provider} rejected the request (400)${modelPart}${suffix}`,
+    };
+  }
+  return {
+    kind: "unknown",
+    retryNextModel: true,
+    message: detail
+      ? `${provider} request failed${status ? ` (${status})` : ""}${modelPart}: ${detail}`
+      : `${provider} request failed${status ? ` (${status})` : ""}${modelPart}. Please try again later.`,
+  };
+}
