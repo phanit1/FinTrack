@@ -318,13 +318,15 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
     let changed = 0;
     let missing = 0;
     let processed = 0;
-    try {
-      setImportAiLoading(true);
-      setError("");
-      setMessage("");
-      for (let start = 0; start < total; start += 60) {
-        const batch = snapshot.slice(start, start + 60);
-        setImportAiProgress(`Categorising ${Math.min(start + batch.length, total)}/${total}…`);
+    let fatalError = "";
+    // Small batches (25 rows; the server dedupes repeated merchants inside
+    // each batch) with one retry, then split-in-half on timeout/5xx, so a
+    // large statement import cannot stall on one slow Gemini call.
+    const processRange = async (start: number, end: number, attempt: number): Promise<void> => {
+      if (fatalError || start >= end) return;
+      const batch = snapshot.slice(start, end);
+      setImportAiProgress(`Categorising ${processed}/${total}…`);
+      try {
         const data = await api("/categorize/ai", "POST", {
           consent: true,
           transactions: batch.map((row) => ({
@@ -338,7 +340,7 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
         const seenIndices = new Set<number>();
         for (const result of data.results || []) {
           const rowIndex = start + Number(result.index);
-          if (!Number.isInteger(rowIndex) || rowIndex < start || rowIndex >= start + batch.length) continue;
+          if (!Number.isInteger(rowIndex) || rowIndex < start || rowIndex >= end) continue;
           if (seenIndices.has(rowIndex)) continue;
           seenIndices.add(rowIndex);
           const previous = updated[rowIndex];
@@ -367,7 +369,32 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
         // Apply each successful batch immediately so a later failure keeps it.
         setRows([...updated]);
         setImportAiProgress(`Categorising ${processed}/${total}…`);
+      } catch (e) {
+        const detail = e instanceof Error ? e.message : String(e);
+        if (/rejected the api key|not configured|quota|rate limit/i.test(detail)) {
+          fatalError = detail;
+          return;
+        }
+        if (attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 700));
+          return processRange(start, end, 1);
+        }
+        if (end - start > 1) {
+          const middle = start + Math.ceil((end - start) / 2);
+          await processRange(start, middle, 0);
+          await processRange(middle, end, 0);
+          return;
+        }
+        fatalError = detail;
       }
+    };
+    try {
+      setImportAiLoading(true);
+      setError("");
+      setMessage("");
+      for (let start = 0; start < total && !fatalError; start += 25)
+        await processRange(start, Math.min(start + 25, total), 0);
+      if (fatalError) throw Error(fatalError);
       setMessage(
         `AI categorised ${categorised} rows, ${changed} changed category` +
           (missing > 0

@@ -7,6 +7,11 @@ import {
   catchAllCategorization,
   transactionKnownCategories,
   reviewCategories,
+  categorizeGroupKey,
+  groupCategorizeTransactions,
+  chunkCategorizeGroups,
+  splitCategorizeBatch,
+  expandCategorizedGroup,
 } from "../src/logic.js";
 
 test("maskLabel masks digit sequences, emails, UPI handles and long refs", () => {
@@ -227,4 +232,80 @@ test('catch-all always gives a real category, never a review placeholder', () =>
     assert.ok(!reviewCategories.includes(r.category));
   assert.ok(transactionKnownCategories.includes('Other expenses'));
   assert.ok(transactionKnownCategories.includes('Other income'));
+});
+
+test("categorizeGroupKey groups by merchant and kind/direction", () => {
+  assert.equal(
+    categorizeGroupKey({ label: "UPI/ZOMATO/123456789012", kind: "expense" }),
+    categorizeGroupKey({ label: "upi payment to Zomato 99887766", kind: "expense" }),
+  );
+  assert.notEqual(
+    categorizeGroupKey({ label: "UPI/ZOMATO/123456789012", kind: "expense" }),
+    categorizeGroupKey({ label: "UPI/ZOMATO/123456789012", kind: "refund" }),
+  );
+  assert.equal(categorizeGroupKey({ label: "UPI PAYMENT 123456", kind: "expense" }), "");
+});
+
+test("groupCategorizeTransactions dedupes repeated merchants, keeps order", () => {
+  const rows = [
+    { index: 0, id: "a", label: "UPI/ZOMATO/111122223333", kind: "expense" },
+    { index: 1, id: "b", label: "UPI/AIRTEL/444455556666", kind: "expense" },
+    { index: 2, id: "c", label: "Zomato Ltd payment 77778888", kind: "expense" },
+    { index: 3, id: "d", label: "UPI/ZOMATO/999900001111", kind: "refund" },
+    { index: 4, id: "e", label: "UPI PAYMENT 123456", kind: "expense" },
+    { index: 5, id: "f", label: "UPI PAYMENT 654321", kind: "expense" },
+    { index: 6, id: "g", label: "IMPS/P2A/123456/RINKU", kind: "expense" },
+    { index: 7, id: "h", label: "IMPS/P2A/654321/Rinku", kind: "expense" },
+  ];
+  const groups = groupCategorizeTransactions(rows);
+  // zomato expense, airtel, zomato refund, two generic singletons, rinku
+  assert.equal(groups.length, 6);
+  assert.deepEqual(groups[0].rows.map((r) => r.id), ["a", "c"]);
+  assert.equal(groups[0].representative.id, "a");
+  assert.deepEqual(groups.at(-1).rows.map((r) => r.id), ["g", "h"]);
+  assert.equal(groups.reduce((sum, g) => sum + g.rows.length, 0), rows.length);
+  assert.deepEqual(groupCategorizeTransactions(null), []);
+});
+
+test("chunkCategorizeGroups makes 25-item batches by default", () => {
+  const groups = Array.from({ length: 847 }, (_, i) => ({ key: `m${i}`, rows: [{}] }));
+  const batches = chunkCategorizeGroups(groups);
+  assert.equal(batches.length, Math.ceil(847 / 25));
+  assert.ok(batches.every((b) => b.length <= 25));
+  assert.equal(batches.at(-1).length, 847 % 25);
+  assert.deepEqual(chunkCategorizeGroups([], 25), []);
+  assert.equal(chunkCategorizeGroups(groups.slice(0, 3), 0).length, 1); // invalid size falls back to 25
+});
+
+test("splitCategorizeBatch halves until singletons", () => {
+  assert.deepEqual(splitCategorizeBatch([1, 2, 3, 4, 5]).map((b) => b.length), [3, 2]);
+  assert.deepEqual(splitCategorizeBatch([1, 2]), [[1], [2]]);
+  assert.deepEqual(splitCategorizeBatch([1]), [[1]]);
+  assert.deepEqual(splitCategorizeBatch([]), []);
+  // Repeated splitting always terminates at singletons covering all items.
+  let batches = [Array.from({ length: 25 }, (_, i) => i)];
+  while (batches.some((b) => b.length > 1))
+    batches = batches.flatMap((b) => (b.length > 1 ? splitCategorizeBatch(b) : [b]));
+  assert.equal(batches.length, 25);
+  assert.deepEqual(batches.flat().sort((a, b) => a - b), Array.from({ length: 25 }, (_, i) => i));
+});
+
+test("expandCategorizedGroup maps one result to every row in the group", () => {
+  const group = {
+    key: "zomato|expense",
+    representative: { index: 0, id: "a", kind: "expense" },
+    rows: [
+      { index: 0, id: "a", kind: "expense" },
+      { index: 5, id: "c", kind: "expense" },
+    ],
+  };
+  const expanded = expandCategorizedGroup(
+    { index: 0, id: "a", category: "Food & dining", kind: "expense", currentKind: "expense", confidence: 0.9, source: "ai" },
+    group,
+  );
+  assert.deepEqual(expanded.map((r) => [r.index, r.id, r.category, r.groupSize]), [
+    [0, "a", "Food & dining", 2],
+    [5, "c", "Food & dining", 2],
+  ]);
+  assert.deepEqual(expandCategorizedGroup(null, group), []);
 });

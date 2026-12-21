@@ -51,3 +51,10 @@ test("sanitiseProviderMessage strips key-like values and truncates", () => {
   assert.ok(!out.includes("AIzaSy"));
   assert.ok(out.length <= 240);
 });
+
+test("timeout errors do not escalate to a slower model", () => {
+  const e = aiProviderError({ providerMessage: "request timed out", model: "gemini-3.8-flash" });
+  assert.equal(e.kind, "timeout");
+  assert.equal(e.retryNextModel, false);
+  assert.match(e.message, /timed out \(model gemini-3\.8-flash\)/);
+});

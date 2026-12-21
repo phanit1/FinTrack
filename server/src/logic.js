@@ -361,6 +361,73 @@ export function catchAllCategorization(tx) {
   };
 }
 
+
+// Group transactions that will categorise identically: same normalised
+// merchant, same kind (which also fixes money direction). Repeated
+// merchants (food apps, recharge, the same person) are sent to the AI
+// once and the result is mapped back to every row in the group — this is
+// what keeps an 847-row review backlog to a manageable number of AI
+// items. Labels with no distinctive merchant key stay in their own group.
+export function categorizeGroupKey(tx) {
+  const key = merchantKey(tx?.label);
+  if (!key) return "";
+  const kind = categorizeKindSet.has(tx?.kind) ? tx.kind : "expense";
+  return `${key}|${kind}`;
+}
+
+export function groupCategorizeTransactions(transactions) {
+  const groups = [];
+  const byKey = new Map();
+  (Array.isArray(transactions) ? transactions : []).forEach((tx, position) => {
+    const key = categorizeGroupKey(tx);
+    if (key && byKey.has(key)) {
+      byKey.get(key).rows.push(tx);
+      return;
+    }
+    const group = {
+      key: key || `__row_${Number.isInteger(tx?.index) ? tx.index : position}`,
+      representative: tx,
+      rows: [tx],
+    };
+    groups.push(group);
+    if (key) byKey.set(key, group);
+  });
+  return groups;
+}
+
+// Split grouped items into AI batches (25 unique merchants by default:
+// small enough that one Gemini call answers well inside its timeout).
+export function chunkCategorizeGroups(groups, size = 25) {
+  const batchSize = Math.max(1, Math.floor(Number(size)) || 25);
+  const batches = [];
+  const list = Array.isArray(groups) ? groups : [];
+  for (let start = 0; start < list.length; start += batchSize)
+    batches.push(list.slice(start, start + batchSize));
+  return batches;
+}
+
+// Halve a failed batch for retry; a single item cannot split further.
+export function splitCategorizeBatch(batch) {
+  const list = Array.isArray(batch) ? batch : [];
+  if (list.length <= 1) return list.length ? [list] : [];
+  const middle = Math.ceil(list.length / 2);
+  return [list.slice(0, middle), list.slice(middle)];
+}
+
+// Map one representative result back to every row in its group, keeping
+// each row's own index/id/current kind for preview and apply.
+export function expandCategorizedGroup(result, group) {
+  if (!result || !group?.rows?.length) return [];
+  return group.rows.map((row) => ({
+    ...result,
+    index: Number.isInteger(row?.index) ? row.index : result.index,
+    id: row?.id ?? null,
+    currentKind: categorizeKindSet.has(row?.kind) ? row.kind : result.currentKind,
+    kindChanged: result.kind !== (categorizeKindSet.has(row?.kind) ? row.kind : result.currentKind),
+    groupSize: group.rows.length,
+  }));
+}
+
 // --- AI provider resilience ---
 // Env values pasted into dashboards often carry stray whitespace/newlines.
 export const cleanEnv = (value) => String(value ?? "").trim();
@@ -410,6 +477,15 @@ export function aiProviderError({ provider = "Gemini", status = 0, providerMessa
       kind: "auth",
       retryNextModel: false,
       message: `${provider} rejected the API key (${status || 403})${modelPart}. Check GEMINI_API_KEY in the server environment is the key from Google AI Studio, with no extra spaces${suffix}`,
+    };
+  }
+  if (/timed out|timeout|deadline exceeded/.test(lower)) {
+    return {
+      kind: "timeout",
+      // Escalating to a bigger/slower model after a timeout only compounds
+      // the delay; callers retry with a smaller batch instead.
+      retryNextModel: false,
+      message: `${provider} request timed out${modelPart}. Retrying with a smaller batch usually fixes this${suffix}`,
     };
   }
   if (status === 429 || /quota|rate limit|resource_exhausted|too many requests/.test(lower)) {

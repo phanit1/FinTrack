@@ -609,6 +609,80 @@ const categorisableKinds = [
   "transfer_out",
   "credit_review",
 ];
+
+// --- AI categorisation at scale ---
+// Mirror of the server merchantKey (server/src/logic.js): repeated
+// merchants/people are grouped and categorised once, then mapped back to
+// every matching row. Without this, an 847-row review backlog meant ~15
+// sequential 60-row Gemini calls and timed out part-way.
+const merchantNoiseTokens = new Set([
+  "upi", "imps", "neft", "rtgs", "pos", "mmt", "ach", "nach", "ecs", "si", "p2a", "p2p",
+  "txn", "txns", "ref", "refno", "utr", "rrn", "id", "no", "number",
+  "payment", "payments", "pay", "paid", "debit", "credit", "debited",
+  "credited", "dr", "cr", "transfer", "transfers", "trf", "cheque", "chq",
+  "atm", "ac", "acct", "account", "amt", "amount", "rs", "inr",
+  "bank", "ltd", "limited", "pvt", "private", "india", "com", "www",
+  "http", "https", "the", "and", "for", "to", "from", "by", "via", "on",
+  "of", "a", "an", "your", "you",
+]);
+const genericMerchantKeys = new Set([
+  "other", "misc", "miscellaneous", "unknown", "review", "transaction",
+  "purchase", "spent", "received", "money",
+]);
+const merchantKey = (label: string) => {
+  if (typeof label !== "string") return "";
+  const tokens = label
+    .toLowerCase()
+    .replace(/[a-z0-9._%+-]+@[a-z0-9.-]+/g, " ")
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .filter((t) => !(t.length >= 8 && /\d/.test(t)) && !merchantNoiseTokens.has(t))
+    .map((t) => t.replace(/\d+/g, ""))
+    .filter((t) => t.length >= 2 && !merchantNoiseTokens.has(t));
+  const key = tokens.slice(0, 4).join(" ");
+  if (key.length < 3 || genericMerchantKeys.has(key)) return "";
+  return key;
+};
+type CategorizeGroup = { key: string; representative: Entry; rows: Entry[] };
+const groupCategorizeCandidates = (candidates: Entry[]): CategorizeGroup[] => {
+  const groups: CategorizeGroup[] = [];
+  const byKey = new Map<string, CategorizeGroup>();
+  candidates.forEach((record, position) => {
+    const merchant = merchantKey(record.label);
+    // Kind in the key also fixes money direction, so a merchant refund
+    // never inherits the expense categorisation (or vice versa).
+    const key = merchant ? `${merchant}|${record.kind}` : "";
+    if (key && byKey.has(key)) {
+      byKey.get(key)!.rows.push(record);
+      return;
+    }
+    const group: CategorizeGroup = {
+      key: key || `__row_${record.id || position}`,
+      representative: record,
+      rows: [record],
+    };
+    groups.push(group);
+    if (key) byKey.set(key, group);
+  });
+  return groups;
+};
+const CAT_BATCH_SIZE = 25;
+const CAT_CONCURRENCY = 2;
+const chunkGroups = (groups: CategorizeGroup[], size = CAT_BATCH_SIZE) => {
+  const batches: CategorizeGroup[][] = [];
+  for (let start = 0; start < groups.length; start += size)
+    batches.push(groups.slice(start, start + size));
+  return batches;
+};
+const splitBatch = (batch: CategorizeGroup[]): CategorizeGroup[][] => {
+  if (batch.length <= 1) return batch.length ? [batch] : [];
+  const middle = Math.ceil(batch.length / 2);
+  return [batch.slice(0, middle), batch.slice(middle)];
+};
+// Errors where retrying/splitting cannot help: bad key, AI not configured,
+// or the free-tier quota is exhausted (server already tried other models).
+const isFatalCategorizeError = (message: string) =>
+  /rejected the api key|not configured|quota|rate limit/i.test(message);
 const navGroups: Record<string, string[]> = {
   Overview: ["Dashboard", "Reports"],
   Money: ["Transactions", "Budgets", "Income & debt"],
@@ -1055,6 +1129,15 @@ function App({
   const [catPreview, setCatPreview] = useState<CategorizePreviewRow[] | null>(null);
   const [catAlreadyCorrect, setCatAlreadyCorrect] = useState(0);
   const [catMissing, setCatMissing] = useState(0);
+  // Scale/progress state: checked counts expanded transactions, unique
+  // counts deduped merchants actually sent to AI; remaining holds rows a
+  // failed batch never reached so they can be continued in this dialog.
+  const [catChecked, setCatChecked] = useState(0);
+  const [catTotalCount, setCatTotalCount] = useState(0);
+  const [catUniqueChecked, setCatUniqueChecked] = useState(0);
+  const [catUniqueTotal, setCatUniqueTotal] = useState(0);
+  const [catRemaining, setCatRemaining] = useState<Entry[]>([]);
+  const [catShowAllPreview, setCatShowAllPreview] = useState(false);
   const [suggestConsent, setSuggestConsent] = useState(
     () => localStorage.getItem("fintrack-ai-categorise-consent") === "true",
   );
@@ -1314,6 +1397,8 @@ function App({
   );
   // Default scope is every transaction; "review" narrows to uncategorised ones.
   const catCandidates = catScope === "all" ? catAllCandidates : catReviewCandidates;
+  const catUniqueEstimate = groupCategorizeCandidates(catCandidates).length;
+  const catBatchEstimate = Math.max(1, Math.ceil(catUniqueEstimate / CAT_BATCH_SIZE));
   const openCategorise = () => {
     setCatConsent(false);
     setCatScope("all");
@@ -1322,80 +1407,161 @@ function App({
     setCatPreview(null);
     setCatAlreadyCorrect(0);
     setCatMissing(0);
+    setCatChecked(0);
+    setCatTotalCount(0);
+    setCatUniqueChecked(0);
+    setCatUniqueTotal(0);
+    setCatRemaining([]);
+    setCatShowAllPreview(false);
     setCatOpen(true);
   };
-  const generateCategorisation = async () => {
-    const candidates = catCandidates;
+  // Bulk categorisation at backlog scale: dedupe repeated merchants first
+  // (847 review rows collapse to far fewer unique items), then send small
+  // batches of 25 unique items, 2 at a time. A timed-out/failed batch is
+  // retried once, then split in half and retried; only rows that still
+  // fail are left as "remaining" — partial suggestions stay applicable and
+  // can be continued in this same dialog.
+  const generateCategorisation = async (overrideCandidates?: Entry[], append = false) => {
+    const candidates = overrideCandidates ?? catCandidates;
     if (!candidates.length || !catConsent || catLoading) return;
-    const total = candidates.length;
-    const previewRows: CategorizePreviewRow[] = [];
-    let alreadyCorrect = 0;
-    let missing = 0;
-    let processed = 0;
+    const groups = groupCategorizeCandidates(candidates);
+    const batches = chunkGroups(groups);
+    const baseChecked = append ? catChecked : 0;
+    const baseUniqueChecked = append ? catUniqueChecked : 0;
+    const total = baseChecked + candidates.length;
+    const uniqueTotal = baseUniqueChecked + groups.length;
+    const previewRows: CategorizePreviewRow[] =
+      append && catPreview ? [...catPreview] : [];
+    let alreadyCorrect = append ? catAlreadyCorrect : 0;
+    let missing = append ? catMissing : 0;
+    const remainingRows: Entry[] = [];
+    const failures: string[] = [];
+    let fatal = false;
+    const counters = { checked: 0, uniqueChecked: 0, batchesDone: 0 };
+    const publishProgress = () => {
+      setCatChecked(baseChecked + counters.checked);
+      setCatUniqueChecked(baseUniqueChecked + counters.uniqueChecked);
+      setCatPreview([...previewRows]);
+      setCatAlreadyCorrect(alreadyCorrect);
+      setCatMissing(missing);
+      setCatProgress(
+        `Checked ${baseChecked + counters.checked}/${total} transactions · ` +
+          `${baseUniqueChecked + counters.uniqueChecked}/${uniqueTotal} unique merchants · ` +
+          `batch ${Math.min(counters.batchesDone + 1, batches.length)}/${batches.length}…`,
+      );
+    };
+    const processBatch = async (batch: CategorizeGroup[], attempt: number): Promise<void> => {
+      if (fatal) {
+        remainingRows.push(...batch.flatMap((group) => group.rows));
+        return;
+      }
+      try {
+        const data = await request("/categorize/ai", "POST", {
+          consent: true,
+          transactions: batch.map((group) => ({
+            id: group.representative.id,
+            label: group.representative.label,
+            amount: Number(group.representative.amount) || 0,
+            date: group.representative.date,
+            kind: group.representative.kind,
+            currentCategory: group.representative.category || "",
+          })),
+        });
+        const resultByIndex = new Map<number, CategorizeResult>();
+        for (const result of (data.results || []) as CategorizeResult[])
+          resultByIndex.set(Number(result.index), result);
+        batch.forEach((group, batchIndex) => {
+          const result = resultByIndex.get(batchIndex);
+          if (!result) {
+            missing += group.rows.length;
+            remainingRows.push(...group.rows);
+            return;
+          }
+          counters.checked += group.rows.length;
+          counters.uniqueChecked += 1;
+          const confidence = Number(result.confidence) || 0;
+          for (const record of group.rows) {
+            const kindChanged =
+              !!result.kindChanged && !!result.kind && result.kind !== record.kind;
+            if (result.category === record.category && !kindChanged) {
+              alreadyCorrect += 1;
+              continue;
+            }
+            previewRows.push({
+              record,
+              category: result.category,
+              kind: kindChanged ? result.kind : record.kind,
+              kindChanged,
+              confidence,
+              reason:
+                (result.reason || "") +
+                (group.rows.length > 1 ? ` (same merchant ×${group.rows.length})` : ""),
+              source: result.source === "learned" ? "learned" : "ai",
+              selected: result.source === "learned" || confidence >= 0.6,
+            });
+          }
+        });
+      } catch (e) {
+        const detail = e instanceof Error ? e.message : String(e);
+        if (isFatalCategorizeError(detail)) {
+          // Bad key / quota exhausted: splitting cannot help, stop here
+          // and keep everything checked so far.
+          fatal = true;
+          failures.push(detail);
+          remainingRows.push(...batch.flatMap((group) => group.rows));
+          return;
+        }
+        if (attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 700));
+          return processBatch(batch, 1);
+        }
+        if (batch.length > 1) {
+          for (const half of splitBatch(batch)) await processBatch(half, 0);
+          return;
+        }
+        failures.push(detail);
+        remainingRows.push(...batch.flatMap((group) => group.rows));
+      }
+    };
     try {
       setCatLoading(true);
       setCatError("");
-      setCatPreview(null);
-      setCatAlreadyCorrect(0);
-      setCatMissing(0);
-      for (let start = 0; start < total; start += 60) {
-        const batch = candidates.slice(start, start + 60);
-        setCatProgress(`Categorising ${Math.min(start + batch.length, total)}/${total}…`);
-        const data = await request("/categorize/ai", "POST", {
-          consent: true,
-          transactions: batch.map((r) => ({
-            id: r.id,
-            label: r.label,
-            amount: Number(r.amount) || 0,
-            date: r.date,
-            kind: r.kind,
-            currentCategory: r.category || "",
-          })),
-        });
-        const seenIndices = new Set<number>();
-        for (const result of (data.results || []) as CategorizeResult[]) {
-          const record =
-            batch[Number(result.index)] ??
-            batch.find((r) => result.id && r.id === result.id);
-          if (!record) continue;
-          const batchIndex = batch.indexOf(record);
-          if (seenIndices.has(batchIndex)) continue;
-          seenIndices.add(batchIndex);
-          const kindChanged = !!result.kindChanged && !!result.kind && result.kind !== record.kind;
-          if (result.category === record.category && !kindChanged) {
-            alreadyCorrect += 1;
-            continue;
-          }
-          const confidence = Number(result.confidence) || 0;
-          previewRows.push({
-            record,
-            category: result.category,
-            kind: kindChanged ? result.kind : record.kind,
-            kindChanged,
-            confidence,
-            reason: result.reason || "",
-            source: result.source === "learned" ? "learned" : "ai",
-            selected: result.source === "learned" || confidence >= 0.6,
-          });
-        }
-        missing += batch.length - seenIndices.size;
-        processed += batch.length;
-        setCatPreview([...previewRows]);
-        setCatAlreadyCorrect(alreadyCorrect);
-        setCatMissing(missing);
-        setCatProgress(`Categorising ${processed}/${total}…`);
+      if (!append) {
+        setCatPreview(null);
+        setCatAlreadyCorrect(0);
+        setCatMissing(0);
+        setCatShowAllPreview(false);
       }
-    } catch (e) {
-      const detail = e instanceof Error ? e.message : String(e);
-      setCatError(
-        processed > 0
-          ? `${detail} ${processed} of ${total} transactions were checked before the failure; the suggestions below can still be applied.`
-          : detail,
+      setCatRemaining([]);
+      setCatTotalCount(total);
+      setCatUniqueTotal(uniqueTotal);
+      setCatChecked(baseChecked);
+      setCatUniqueChecked(baseUniqueChecked);
+      publishProgress();
+      let nextBatch = 0;
+      const worker = async () => {
+        while (nextBatch < batches.length) {
+          const batch = batches[nextBatch];
+          nextBatch += 1;
+          await processBatch(batch, 0);
+          counters.batchesDone += 1;
+          publishProgress();
+        }
+      };
+      await Promise.all(
+        Array.from({ length: Math.min(CAT_CONCURRENCY, batches.length) }, () => worker()),
       );
-      if (processed > 0) {
-        setCatPreview([...previewRows]);
-        setCatAlreadyCorrect(alreadyCorrect);
-        setCatMissing(missing);
+      setCatRemaining(remainingRows);
+      setCatPreview([...previewRows]);
+      setCatAlreadyCorrect(alreadyCorrect);
+      setCatMissing(missing);
+      if (failures.length) {
+        setCatError(
+          `${failures[0]} ${baseChecked + counters.checked} of ${total} transactions were checked` +
+            (remainingRows.length
+              ? `; ${remainingRows.length} still remain. Apply the suggestions below, then use “Continue with remaining” to finish the rest.`
+              : "; the suggestions below can still be applied."),
+        );
       }
     } finally {
       setCatLoading(false);
@@ -1438,6 +1604,11 @@ function App({
         setCatError(
           `${failed} transaction${failed === 1 ? "" : "s"} could not be updated and ${failed === 1 ? "is" : "are"} still shown below. The rest were applied.`,
         );
+      } else if (catRemaining.length > 0) {
+        // Partial run: stay in the dialog so the rest can be continued
+        // without reopening; applied rows leave the preview.
+        setCatPreview((rows) => (rows || []).filter((row) => !row.record.id || !appliedIds.has(row.record.id)));
+        setCatError("");
       } else {
         setCatOpen(false);
       }
@@ -2818,7 +2989,10 @@ function App({
             <Alert severity="info" variant="outlined">
               {catAllCandidates.length} transaction{catAllCandidates.length === 1 ? "" : "s"} in total ·{" "}
               {catReviewCandidates.length} still in a review placeholder category.{" "}
-              {catCandidates.length} will be checked with the scope below.
+              {catCandidates.length} will be checked with the scope below — repeated merchants are
+              grouped, so that is about {catUniqueEstimate} unique item
+              {catUniqueEstimate === 1 ? "" : "s"} in roughly {catBatchEstimate} small AI batch
+              {catBatchEstimate === 1 ? "" : "es"}.
             </Alert>
             <RadioGroup
               aria-label="Categorisation scope"
@@ -2828,6 +3002,11 @@ function App({
                 setCatPreview(null);
                 setCatAlreadyCorrect(0);
                 setCatMissing(0);
+                setCatChecked(0);
+                setCatTotalCount(0);
+                setCatUniqueChecked(0);
+                setCatUniqueTotal(0);
+                setCatRemaining([]);
                 setCatError("");
               }}
             >
@@ -2867,11 +3046,31 @@ function App({
             )}
             {(catLoading || catApplying) && (
               <Stack spacing={1}>
-                <LinearProgress aria-label="Categorising transactions" />
+                <LinearProgress
+                  aria-label="Categorising transactions"
+                  variant={catLoading && catTotalCount > 0 ? "determinate" : "indeterminate"}
+                  value={catTotalCount > 0 ? Math.min(100, (catChecked / catTotalCount) * 100) : 0}
+                />
                 <Typography variant="body2" color="text.secondary" aria-live="polite">
                   {catProgress}
                 </Typography>
               </Stack>
+            )}
+            {catTotalCount > 0 && !catLoading && (
+              <Typography variant="body2" color="text.secondary" aria-live="polite">
+                Checked {catChecked}/{catTotalCount} transactions · {catUniqueChecked}/
+                {catUniqueTotal} unique merchants
+                {catRemaining.length > 0
+                  ? ` · ${catRemaining.length} remaining`
+                  : " · all checked"}
+              </Typography>
+            )}
+            {catRemaining.length > 0 && !catLoading && (
+              <Alert severity="warning" variant="outlined">
+                {catRemaining.length} transaction{catRemaining.length === 1 ? "" : "s"} could not
+                be checked yet. Apply the suggestions below first if you like, then continue with the
+                remaining ones — nothing already checked is sent again.
+              </Alert>
             )}
             {catPreview !== null && !catLoading && (
               <>
@@ -2910,7 +3109,7 @@ function App({
                 ) : (
                   <Box sx={{ maxHeight: 420, overflowY: "auto", pr: 0.5 }}>
                     <Stack spacing={1}>
-                      {catPreview.map((row, index) => (
+                      {(catShowAllPreview ? catPreview : catPreview.slice(0, 250)).map((row, index) => (
                         <Paper
                           key={row.record.id || index}
                           variant="outlined"
@@ -2988,6 +3187,11 @@ function App({
                     </Stack>
                   </Box>
                 )}
+                {!catShowAllPreview && catPreview.length > 250 && (
+                  <Button size="small" onClick={() => setCatShowAllPreview(true)}>
+                    Show all {catPreview.length} suggestions (showing first 250)
+                  </Button>
+                )}
                 <Typography variant="caption" color="text.secondary">
                   Low-confidence suggestions (under 60%) start unticked — tick any you agree with before applying.
                 </Typography>
@@ -3003,10 +3207,21 @@ function App({
             variant={catPreview === null ? "contained" : "outlined"}
             startIcon={catLoading ? <CircularProgress size={16} color="inherit" /> : <AutoAwesomeIcon />}
             disabled={!catConsent || catCandidates.length === 0 || catLoading || catApplying}
-            onClick={generateCategorisation}
+            onClick={() => void generateCategorisation()}
           >
             {catLoading ? catProgress || "Categorising…" : catPreview === null ? "Categorise with Gemini AI" : "Regenerate"}
           </Button>
+          {catRemaining.length > 0 && (
+            <Button
+              variant="contained"
+              color="secondary"
+              startIcon={catLoading ? <CircularProgress size={16} color="inherit" /> : <AutoAwesomeIcon />}
+              disabled={!catConsent || catLoading || catApplying}
+              onClick={() => void generateCategorisation(catRemaining, true)}
+            >
+              Continue with remaining ({catRemaining.length})
+            </Button>
+          )}
           {catPreview !== null && catPreview.length > 0 && (
             <Button
               variant="contained"
