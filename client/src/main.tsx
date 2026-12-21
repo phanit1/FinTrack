@@ -13,6 +13,8 @@ import AccountBalanceWalletIcon from "@mui/icons-material/AccountBalanceWallet";
 import AssessmentIcon from "@mui/icons-material/Assessment";
 import MenuIcon from "@mui/icons-material/Menu";
 import RepeatIcon from "@mui/icons-material/Repeat";
+import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
+import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import {
   Alert,
   Autocomplete,
@@ -154,6 +156,39 @@ const money = (n: number) =>
     currency: "INR",
     maximumFractionDigits: 0,
   }).format(n);
+
+// Salary-cycle rule: salary credited in the last ~10 days of the previous
+// month funds the selected month (e.g. credited 30 Nov, spent in December).
+// Falls back to a salary credited in the first 5 days of the selected month.
+type SalaryInfo = { amount: number; date: string; source: "previous-month" | "selected-month-early" };
+const detectSalary = (records: Entry[], month: string): SalaryInfo | null => {
+  const previousMonth = dayjs(`${month}-01`).subtract(1, "month");
+  const windowStart = previousMonth.endOf("month").subtract(9, "day").format("YYYY-MM-DD");
+  const candidates = records.filter(
+    (r) =>
+      r.kind === "income" &&
+      Number(r.amount) > 0 &&
+      (r.category.trim().toLowerCase() === "salary" || /salary/i.test(r.label)),
+  );
+  const pickLatest = (rows: Entry[]) => {
+    if (!rows.length) return null;
+    const latestDate = rows.map((r) => r.date).sort().at(-1) as string;
+    return {
+      amount: rows.filter((r) => r.date === latestDate).reduce((sum, r) => sum + Number(r.amount), 0),
+      date: latestDate,
+    };
+  };
+  const prev = pickLatest(
+    candidates.filter((r) => r.date.slice(0, 7) === previousMonth.format("YYYY-MM") && r.date >= windowStart),
+  );
+  if (prev) return { ...prev, source: "previous-month" };
+  const early = pickLatest(
+    candidates.filter((r) => r.date.slice(0, 7) === month && Number(r.date.slice(8, 10)) <= 5),
+  );
+  if (early) return { ...early, source: "selected-month-early" };
+  return null;
+};
+type AiBudgetRow = { category: string; amount: string; reason: string };
 
 async function api(path: string, method = "GET", body?: unknown) {
   const isFormData = body instanceof FormData;
@@ -689,6 +724,16 @@ function App({
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [edit, setEdit] = useState<Entry | null>(null);
+  const [aiBudgetOpen, setAiBudgetOpen] = useState(false);
+  const [aiConsent, setAiConsent] = useState(false);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiApplying, setAiApplying] = useState(false);
+  const [aiError, setAiError] = useState("");
+  const [aiRows, setAiRows] = useState<AiBudgetRow[] | null>(null);
+  const [aiSavings, setAiSavings] = useState("0");
+  const [aiNotes, setAiNotes] = useState<string[]>([]);
+  const [aiScaled, setAiScaled] = useState(false);
+  const [aiReplaceConfirm, setAiReplaceConfirm] = useState(false);
   const resetToken = new URLSearchParams(location.search).get("reset");
   const request = async (path: string, method = "GET", body?: unknown) => {
     setBusyRequests((value) => value + 1);
@@ -790,6 +835,86 @@ function App({
     .format("YYYY-MM");
   const allocatedIncome =
     total("income") - salaryForMonth(month) + salaryForMonth(previousMonth);
+  const salaryInfo = detectSalary(records, month);
+  const existingBudgets = filtered.filter((r) => r.kind === "budget");
+  const monthName = dayjs(`${month}-01`).format("MMMM YYYY");
+  const previousMonthName = dayjs(`${previousMonth}-01`).format("MMMM YYYY");
+  const nextMonth = dayjs(`${month}-01`).add(1, "month").format("YYYY-MM");
+  const nextMonthName = dayjs(`${nextMonth}-01`).format("MMMM YYYY");
+  const openAiBudget = (targetMonth?: string) => {
+    if (targetMonth) setMonth(targetMonth);
+    setAiConsent(false);
+    setAiError("");
+    setAiRows(null);
+    setAiNotes([]);
+    setAiScaled(false);
+    setAiReplaceConfirm(false);
+    setAiBudgetOpen(true);
+  };
+  const generateAiBudget = async () => {
+    try {
+      setAiLoading(true);
+      setAiError("");
+      const plan = await request("/budget/ai-plan", "POST", { month, consent: true });
+      setAiRows(
+        (plan.items || []).map((item: { category: string; amount: number; reason?: string }) => ({
+          category: item.category,
+          amount: String(item.amount),
+          reason: item.reason || "",
+        })),
+      );
+      setAiSavings(String(plan.savings || 0));
+      setAiNotes(plan.notes || []);
+      setAiScaled(!!plan.scaled);
+    } catch (e) {
+      setAiError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setAiLoading(false);
+    }
+  };
+  const aiTotal = (aiRows || []).reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
+  const aiSavingsAmount = Number(aiSavings) || 0;
+  const aiPlanValid =
+    !!aiRows &&
+    aiRows.length > 0 &&
+    aiRows.every((row) => Number(row.amount) > 0) &&
+    aiSavingsAmount >= 0 &&
+    !!salaryInfo &&
+    aiTotal + aiSavingsAmount <= salaryInfo.amount;
+  const applyAiBudget = async () => {
+    if (!aiRows || !aiPlanValid) return;
+    try {
+      setAiApplying(true);
+      setAiError("");
+      // Replace only this month's budgets; other months are never touched.
+      for (const record of existingBudgets) {
+        if (record.id) await request("/records/" + record.id, "DELETE");
+      }
+      const rowsToSave = [...aiRows];
+      if (aiSavingsAmount > 0 && !rowsToSave.some((row) => row.category.toLowerCase() === "savings"))
+        rowsToSave.push({ category: "Savings", amount: String(aiSavingsAmount), reason: "" });
+      for (const row of rowsToSave) {
+        await request("/records", "POST", {
+          kind: "budget",
+          label: `AI budget — ${row.category}`,
+          category: row.category,
+          amount: String(Math.round(Number(row.amount))),
+          date: month + "-01",
+          method: "Not applicable",
+          recurring: false,
+          saved_amount: "0",
+        });
+      }
+      setAiBudgetOpen(false);
+      setSnackbar(`AI budget applied for ${monthName}`);
+      await load();
+    } catch (e) {
+      setAiError(e instanceof Error ? e.message : String(e));
+      await load();
+    } finally {
+      setAiApplying(false);
+    }
+  };
   useEffect(() => {
     setRecordPage(1);
     setSearch("");
@@ -1551,6 +1676,80 @@ function App({
             budget={budget}
           />
         ) : (
+          <Stack spacing={3}>
+          {page === "Budgets" && (
+            <Card
+              sx={{
+                overflow: "hidden",
+                background:
+                  mode === "dark"
+                    ? "linear-gradient(120deg,rgba(233,138,98,.16) 0%,rgba(23,107,96,.30) 52%,rgba(62,157,196,.20) 100%)"
+                    : "linear-gradient(120deg,#fff7f2 0%,#f1fbf7 52%,#e8f4fb 100%)",
+                border: "1px solid rgba(23,107,96,.18)",
+              }}
+            >
+              <CardContent sx={{ p: { xs: 2.5, md: 3.5 } }}>
+                <Stack spacing={1.5}>
+                  <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
+                    <Avatar sx={{ bgcolor: "primary.main", width: 42, height: 42 }}>
+                      <AutoAwesomeIcon />
+                    </Avatar>
+                    <Box sx={{ flex: 1, minWidth: 220 }}>
+                      <Typography variant="h6">Create your {monthName} budget with AI</Typography>
+                      <Typography variant="body2" color="text.secondary">
+                        No manual maths — AI analyses your past spending and plans every category within your salary.
+                      </Typography>
+                    </Box>
+                    <Chip label="AI analysis only" size="small" color="secondary" sx={{ fontWeight: 800 }} />
+                  </Stack>
+                  {salaryInfo ? (
+                    <Alert severity="success" variant="outlined">
+                      {salaryInfo.source === "previous-month" ? (
+                        <>
+                          Your salary of <strong>{money(salaryInfo.amount)}</strong> credited on{" "}
+                          <strong>{formatDate(salaryInfo.date)}</strong> funds your {monthName} budget — salary
+                          credited at the end of {previousMonthName} is what you spend in {monthName}. AI will
+                          plan your categories and savings within {money(salaryInfo.amount)}.
+                        </>
+                      ) : (
+                        <>
+                          No salary credit was found at the end of {previousMonthName}, but{" "}
+                          <strong>{money(salaryInfo.amount)}</strong> was credited on{" "}
+                          <strong>{formatDate(salaryInfo.date)}</strong> at the start of {monthName}, so AI will
+                          plan your {monthName} budget within that amount.
+                        </>
+                      )}
+                    </Alert>
+                  ) : (
+                    <Alert severity="warning" variant="outlined">
+                      We couldn&apos;t find a salary credit at the end of {previousMonthName} (or in the first
+                      few days of {monthName}). Salary credited at the end of one month funds the next
+                      month&apos;s budget, so add or import that salary transaction first — with category
+                      &quot;Salary&quot; — and then create your {monthName} budget with AI.
+                    </Alert>
+                  )}
+                  <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5}>
+                    <Button
+                      variant="contained"
+                      size="large"
+                      startIcon={<AutoAwesomeIcon />}
+                      disabled={!salaryInfo}
+                      onClick={() => openAiBudget()}
+                    >
+                      Create budget with AI
+                    </Button>
+                    <Button variant="outlined" size="large" onClick={() => openAiBudget(nextMonth)}>
+                      Plan {nextMonthName} instead
+                    </Button>
+                  </Stack>
+                  <Typography variant="caption" color="text.secondary">
+                    You can also pick any month with the month selector above — the salary credited at the end of
+                    the month before it will be used automatically.
+                  </Typography>
+                </Stack>
+              </CardContent>
+            </Card>
+          )}
           <Card>
             <CardContent>
               <Stack
@@ -1774,6 +1973,7 @@ function App({
               )}
             </CardContent>
           </Card>
+          </Stack>
         )}
       </Box>
       <Fab
@@ -1825,6 +2025,212 @@ function App({
         anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
         sx={{ bottom: { xs: 76, md: 24 } }}
       />
+
+      <Dialog open={aiBudgetOpen} onClose={() => !aiLoading && !aiApplying && setAiBudgetOpen(false)} fullWidth maxWidth="md">
+        <DialogTitle>
+          <Stack direction="row" spacing={1.5} alignItems="center">
+            <AutoAwesomeIcon color="primary" />
+            <span>AI budget for {monthName}</span>
+          </Stack>
+        </DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={2}>
+            {salaryInfo ? (
+              <Alert severity="info" variant="outlined">
+                {salaryInfo.source === "previous-month" ? (
+                  <>
+                    Your salary of <strong>{money(salaryInfo.amount)}</strong> credited on{" "}
+                    <strong>{formatDate(salaryInfo.date)}</strong> (end of {previousMonthName}) funds your{" "}
+                    {monthName} budget.
+                  </>
+                ) : (
+                  <>
+                    Using the salary of <strong>{money(salaryInfo.amount)}</strong> credited on{" "}
+                    <strong>{formatDate(salaryInfo.date)}</strong> at the start of {monthName}, since no salary
+                    credit was found at the end of {previousMonthName}.
+                  </>
+                )}
+              </Alert>
+            ) : (
+              <Alert severity="warning" variant="outlined">
+                No salary credit found at the end of {previousMonthName} or in the first few days of {monthName}.
+                Add or import your salary transaction (category &quot;Salary&quot;) first, then come back — AI
+                will not invent a budget without your salary.
+              </Alert>
+            )}
+            {aiError && <Alert severity="error">{aiError}</Alert>}
+            {!aiRows && salaryInfo && (
+              <>
+                <Typography color="text.secondary">
+                  AI will analyse your last 6 months of category spending, recurring expenses, EMI / insurance /
+                  card obligations and savings goals, then propose a category-wise budget plus savings that fits
+                  within your salary. You can edit every amount before applying — nothing is saved until you tap
+                  &quot;Apply budget&quot;.
+                </Typography>
+                <FormControlLabel
+                  control={
+                    <Checkbox checked={aiConsent} onChange={(e) => setAiConsent(e.target.checked)} />
+                  }
+                  label="I agree to send monthly category totals and obligation/goal aggregates (not individual transactions) to the configured AI provider for this budget analysis."
+                />
+              </>
+            )}
+            {aiLoading && (
+              <Stack spacing={1.5} alignItems="center" sx={{ py: 3 }}>
+                <CircularProgress />
+                <Typography color="text.secondary">AI is analysing your spending and planning {monthName}…</Typography>
+              </Stack>
+            )}
+            {aiRows && salaryInfo && (
+              <>
+                {aiScaled && (
+                  <Alert severity="warning" variant="outlined">
+                    The AI plan initially exceeded your salary, so amounts were scaled down proportionally to fit
+                    within {money(salaryInfo.amount)}.
+                  </Alert>
+                )}
+                <Box sx={{ overflowX: "auto" }}>
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell sx={{ fontWeight: 700 }}>Category</TableCell>
+                        <TableCell sx={{ fontWeight: 700, minWidth: 150 }}>Budget</TableCell>
+                        <TableCell sx={{ fontWeight: 700 }}>Why</TableCell>
+                        <TableCell />
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {aiRows.map((row, index) => (
+                        <TableRow key={row.category} hover>
+                          <TableCell sx={{ fontWeight: 600, whiteSpace: "nowrap" }}>{row.category}</TableCell>
+                          <TableCell>
+                            <TextField
+                              size="small"
+                              type="number"
+                              value={row.amount}
+                              inputProps={{ min: 0, inputMode: "numeric", "aria-label": `${row.category} budget amount` }}
+                              InputProps={{ startAdornment: <InputAdornment position="start">₹</InputAdornment> }}
+                              onChange={(e) =>
+                                setAiRows(aiRows.map((r, i) => (i === index ? { ...r, amount: e.target.value } : r)))
+                              }
+                              sx={{ width: 150 }}
+                            />
+                          </TableCell>
+                          <TableCell>
+                            <Typography variant="body2" color="text.secondary">{row.reason}</Typography>
+                          </TableCell>
+                          <TableCell>
+                            <IconButton
+                              aria-label={`Remove ${row.category}`}
+                              size="small"
+                              color="error"
+                              onClick={() => setAiRows(aiRows.filter((_, i) => i !== index))}
+                            >
+                              <DeleteOutlineIcon fontSize="small" />
+                            </IconButton>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                      <TableRow>
+                        <TableCell sx={{ fontWeight: 700 }}>Savings</TableCell>
+                        <TableCell>
+                          <TextField
+                            size="small"
+                            type="number"
+                            value={aiSavings}
+                            inputProps={{ min: 0, inputMode: "numeric", "aria-label": "Savings amount" }}
+                            InputProps={{ startAdornment: <InputAdornment position="start">₹</InputAdornment> }}
+                            onChange={(e) => setAiSavings(e.target.value)}
+                            sx={{ width: 150 }}
+                          />
+                        </TableCell>
+                        <TableCell>
+                          <Typography variant="body2" color="text.secondary">
+                            Saved as a &quot;Savings&quot; budget so it stays protected.
+                          </Typography>
+                        </TableCell>
+                        <TableCell />
+                      </TableRow>
+                    </TableBody>
+                  </Table>
+                </Box>
+                <Divider />
+                <Stack spacing={0.5}>
+                  <Typography>
+                    Category budgets: <strong>{money(aiTotal)}</strong> · Savings:{" "}
+                    <strong>{money(aiSavingsAmount)}</strong> · Total:{" "}
+                    <strong>{money(aiTotal + aiSavingsAmount)}</strong> of salary{" "}
+                    <strong>{money(salaryInfo.amount)}</strong>
+                  </Typography>
+                  <Typography color={aiTotal + aiSavingsAmount > salaryInfo.amount ? "error" : "text.secondary"} variant="body2">
+                    {aiTotal + aiSavingsAmount > salaryInfo.amount
+                      ? `Over salary by ${money(aiTotal + aiSavingsAmount - salaryInfo.amount)} — reduce some amounts to apply.`
+                      : `${money(salaryInfo.amount - aiTotal - aiSavingsAmount)} left unallocated as a buffer.`}
+                  </Typography>
+                </Stack>
+                {aiNotes.length > 0 && (
+                  <Stack spacing={0.5}>
+                    {aiNotes.map((note) => (
+                      <Typography key={note} variant="body2" color="text.secondary">• {note}</Typography>
+                    ))}
+                  </Stack>
+                )}
+                {existingBudgets.length > 0 && (
+                  <>
+                    <Alert severity="warning" variant="outlined">
+                      You already have {existingBudgets.length} budget record{existingBudgets.length === 1 ? "" : "s"}{" "}
+                      for {monthName}. Applying will replace only {monthName}&apos;s budgets — other months are
+                      not touched.
+                    </Alert>
+                    <FormControlLabel
+                      control={
+                        <Checkbox
+                          checked={aiReplaceConfirm}
+                          onChange={(e) => setAiReplaceConfirm(e.target.checked)}
+                        />
+                      }
+                      label={`Replace my existing ${monthName} budgets with this AI plan`}
+                    />
+                  </>
+                )}
+              </>
+            )}
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 2, flexWrap: "wrap", gap: 1 }}>
+          <Button onClick={() => setAiBudgetOpen(false)} disabled={aiLoading || aiApplying}>
+            Cancel
+          </Button>
+          {!aiRows ? (
+            <Button
+              variant="contained"
+              startIcon={aiLoading ? <CircularProgress size={16} color="inherit" /> : <AutoAwesomeIcon />}
+              disabled={!salaryInfo || !aiConsent || aiLoading}
+              onClick={generateAiBudget}
+            >
+              {aiLoading ? "Analysing…" : "Generate with AI"}
+            </Button>
+          ) : (
+            <>
+              <Button onClick={generateAiBudget} disabled={aiLoading || aiApplying}>
+                Regenerate
+              </Button>
+              <Button
+                variant="contained"
+                disabled={
+                  !aiPlanValid ||
+                  aiApplying ||
+                  (existingBudgets.length > 0 && !aiReplaceConfirm)
+                }
+                startIcon={aiApplying ? <CircularProgress size={16} color="inherit" /> : undefined}
+                onClick={applyAiBudget}
+              >
+                {aiApplying ? "Applying…" : "Apply budget"}
+              </Button>
+            </>
+          )}
+        </DialogActions>
+      </Dialog>
       <Dialog
         open={!!edit}
         onClose={() => setEdit(null)}
