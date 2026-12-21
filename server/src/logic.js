@@ -163,3 +163,200 @@ export function validateBudgetPlan(raw, salary, allowedCategories) {
     .slice(0, 5);
   return { items, total: totalOf(), savings, notes, scaled };
 }
+
+// --- AI transaction categorisation ---
+// Import/review rows carry placeholder "review" categories until a human (or
+// the AI, with consent) assigns a real one. Review categories are never valid
+// AI/learned output.
+export const reviewCategories = [
+  "Recipient / merchant review",
+  "Credits / review",
+  "Transfers / review",
+];
+const reviewCategorySet = new Set(reviewCategories.map((c) => c.toLowerCase()));
+
+// Kinds a categorisation may assign/keep. Obligation/planning kinds (card,
+// emi, insurance, budget, goal, account) are not transaction kinds.
+export const categorizeKinds = [
+  "expense", "income", "repayment", "transfer_in", "transfer_out",
+  "refund", "borrowing", "credit_review",
+];
+const categorizeKindSet = new Set(categorizeKinds);
+const moneyOutKinds = new Set(["expense", "repayment", "transfer_out"]);
+const moneyInKinds = new Set(["income", "credit_review", "refund", "transfer_in", "borrowing"]);
+
+// Baseline category whitelist for transactions (the endpoint merges in the
+// user's own existing categories). Extends the budget planner's list with
+// income/transfer/credit-side categories.
+export const transactionKnownCategories = [
+  "Salary", "Other income", "Interest & dividends", "Refunds", "Borrowing",
+  "Transfers", "Cash withdrawals",
+  "Food & dining", "Groceries", "Petrol & travel", "Travel & transport",
+  "House rent", "Utilities", "Internet & mobile", "Subscriptions",
+  "Insurance", "Term life insurance", "Health insurance",
+  "EMI & loans", "Phone EMI", "Card payments",
+  "Healthcare", "Education", "Investments", "Savings", "Emergency reserve",
+  "Shopping & movies", "Shopping", "Personal expenses", "Entertainment",
+  "Gifts & donations", "Fees & charges", "Taxes", "Other expenses",
+];
+
+// Mask identifiers in a transaction label before it leaves the server:
+// emails, UPI handles (name@bank), long alphanumeric references, and digit
+// sequences of 4+ (account/card/phone/UTR numbers, including grouped forms).
+export function maskLabel(label) {
+  if (typeof label !== "string") return "";
+  return label
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[ref]")
+    .replace(/[A-Za-z0-9._-]{2,}@[A-Za-z][A-Za-z0-9]{1,}/g, "[ref]")
+    .replace(/\b(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{8,}\b/g, "[ref]")
+    .replace(/\b\d+(?:[ -]\d+){2,}\b/g, "[ref]")
+    .replace(/\d{4,}(?:[ -]\d+)*/g, "[ref]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 200);
+}
+
+const merchantNoiseTokens = new Set([
+  // Payment rails / statement boilerplate
+  "upi", "imps", "neft", "rtgs", "pos", "mmt", "ach", "nach", "ecs", "si", "p2a", "p2p",
+  "txn", "txns", "ref", "refno", "utr", "rrn", "id", "no", "number",
+  "payment", "payments", "pay", "paid", "debit", "credit", "debited",
+  "credited", "dr", "cr", "transfer", "transfers", "trf", "cheque", "chq",
+  "atm", "ac", "acct", "account", "amt", "amount", "rs", "inr",
+  // Corporate / web filler
+  "bank", "ltd", "limited", "pvt", "private", "india", "com", "www",
+  "http", "https", "the", "and", "for", "to", "from", "by", "via", "on",
+  "of", "a", "an", "your", "you",
+]);
+const genericMerchantKeys = new Set([
+  "other", "misc", "miscellaneous", "unknown", "review", "transaction",
+  "purchase", "spent", "received", "money",
+]);
+
+// Normalised merchant key for learned rules: lowercase, payment-type noise,
+// digits, references and punctuation stripped, first ~4 meaningful tokens.
+// Returns "" when nothing distinctive remains (too generic to learn from).
+export function merchantKey(label) {
+  if (typeof label !== "string") return "";
+  const tokens = label
+    .toLowerCase()
+    .replace(/[a-z0-9._%+-]+@[a-z0-9.-]+/g, " ")
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    // Long alphanumeric tokens are references (UTR/IFSC-style), not names.
+    .filter((t) => !(t.length >= 8 && /\d/.test(t)) && !merchantNoiseTokens.has(t))
+    .map((t) => t.replace(/\d+/g, ""))
+    .filter((t) => t.length >= 2 && !merchantNoiseTokens.has(t));
+  const key = tokens.slice(0, 4).join(" ");
+  if (key.length < 3 || genericMerchantKeys.has(key)) return "";
+  return key;
+}
+
+// Decide whether an AI-proposed kind change is safe. Direction must be
+// consistent (money-in kinds never become money-out kinds or vice versa),
+// and only clear cases may change kind at all; otherwise the current kind
+// is kept. See README "Gemini AI transaction categorisation".
+function safeCategorizedKind(currentKind, proposedKind, category) {
+  if (!categorizeKindSet.has(proposedKind) || proposedKind === currentKind)
+    return currentKind;
+  const moneyOut = moneyOutKinds.has(currentKind);
+  const moneyIn = moneyInKinds.has(currentKind);
+  if (category === "Salary" && proposedKind === "income" && moneyIn) return "income";
+  if (category === "Card payments" && proposedKind === "repayment" && moneyOut)
+    return "repayment";
+  if (category === "Transfers" && proposedKind === "transfer_out" && moneyOut)
+    return "transfer_out";
+  if (category === "Transfers" && proposedKind === "transfer_in" && moneyIn)
+    return "transfer_in";
+  if (
+    currentKind === "credit_review" &&
+    ["income", "refund", "transfer_in", "borrowing"].includes(proposedKind)
+  )
+    return proposedKind;
+  if (currentKind === "expense" && ["repayment", "transfer_out"].includes(proposedKind))
+    return proposedKind;
+  return currentKind;
+}
+
+// Sanitise parsed AI categorisation JSON. `raw` is {results:[...]} where
+// each result's `index` is the position in `transactions` (the list sent to
+// the AI). Output rows carry the transaction's own `index`/`id` when present
+// (so a filtered/pending subset maps back to the caller's rows), the
+// canonical category spelling, clamped confidence, and the safe kind.
+// Invalid/duplicate/out-of-range rows are dropped.
+export function validateCategorization(raw, transactions, allowedCategories) {
+  if (!raw || typeof raw !== "object" || !Array.isArray(transactions)) return [];
+  const allowed = new Map();
+  for (const c of allowedCategories || []) {
+    const name = String(c || "").trim();
+    if (name && !reviewCategorySet.has(name.toLowerCase()))
+      allowed.set(name.toLowerCase(), name);
+  }
+  const seen = new Set();
+  const results = [];
+  for (const item of Array.isArray(raw.results) ? raw.results : []) {
+    const position = item?.index;
+    if (!Number.isInteger(position) || position < 0 || position >= transactions.length)
+      continue;
+    if (seen.has(position)) continue;
+    const category = allowed.get(String(item?.category || "").trim().toLowerCase());
+    if (!category) continue;
+    seen.add(position);
+    const tx = transactions[position] || {};
+    const currentKind = categorizeKindSet.has(tx.currentKind)
+      ? tx.currentKind
+      : categorizeKindSet.has(tx.kind)
+        ? tx.kind
+        : "expense";
+    const proposedKind = String(item?.kind || "").trim().toLowerCase();
+    const kind = safeCategorizedKind(currentKind, proposedKind, category);
+    const rawConfidence =
+      typeof item?.confidence === "number" ||
+      (typeof item?.confidence === "string" && item.confidence.trim() !== "")
+        ? Number(item.confidence)
+        : NaN;
+    const confidence = Number.isFinite(rawConfidence)
+      ? Math.min(1, Math.max(0, rawConfidence))
+      : 0.5;
+    results.push({
+      index: Number.isInteger(tx.index) ? tx.index : position,
+      id: tx.id ?? null,
+      category,
+      kind,
+      currentKind,
+      kindChanged: kind !== currentKind,
+      confidence,
+      reason: String(item?.reason || "").trim().slice(0, 160),
+      source: "ai",
+    });
+  }
+  return results.sort((a, b) => a.index - b.index);
+}
+
+// Last-resort real category when the AI omits a transaction even after a
+// retry: every transaction must end in a proper category, never a review
+// placeholder. Direction-based catch-all, low confidence, user approves in
+// preview before anything is saved.
+export function catchAllCategorization(tx) {
+  const currentKind = categorizeKindSet.has(tx?.kind) ? tx.kind : "expense";
+  let category = "Other expenses";
+  let kind = currentKind;
+  if (currentKind === "transfer_in" || currentKind === "transfer_out") {
+    category = "Transfers";
+  } else if (moneyInKinds.has(currentKind)) {
+    category = "Other income";
+    if (currentKind === "credit_review") kind = "income";
+  }
+  return {
+    index: Number.isInteger(tx?.index) ? tx.index : 0,
+    id: tx?.id ?? null,
+    category,
+    kind,
+    currentKind,
+    kindChanged: kind !== currentKind,
+    confidence: 0.3,
+    reason: "AI could not identify this confidently — placed in a catch-all category for your review.",
+    source: "ai",
+    catchAll: true,
+  };
+}

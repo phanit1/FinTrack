@@ -1,14 +1,17 @@
 import React, { useEffect, useState } from "react";
+import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
 import {
   Alert,
   Box,
   Button,
   Card,
   CardContent,
+  Checkbox,
   Chip,
   CircularProgress,
   Divider,
   FormControl,
+  FormControlLabel,
   InputLabel,
   LinearProgress,
   MenuItem,
@@ -17,6 +20,7 @@ import {
   Select,
   Stack,
   TextField,
+  Tooltip,
   Typography,
 } from "@mui/material";
 
@@ -163,6 +167,9 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
   const [payment, setPayment] = useState("");
   const [bill, setBill] = useState("");
   const [rows, setRows] = useState<any[]>([]);
+  const [importAiConsent, setImportAiConsent] = useState(false);
+  const [importAiLoading, setImportAiLoading] = useState(false);
+  const [importAiProgress, setImportAiProgress] = useState("");
   const [importWarning, setImportWarning] = useState("");
   const [importPage, setImportPage] = useState(1);
   const [question, setQuestion] = useState("");
@@ -293,6 +300,92 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
     setRows(
       rows.map((item, i) => (i === index ? { ...item, ...changes } : item)),
     );
+  const learnImportRules = (rules: { label: string; category: string; kind: string }[]) => {
+    const valid = rules.filter((rule) => rule.label?.trim() && rule.category?.trim() && rule.kind);
+    for (let start = 0; start < valid.length; start += 200) {
+      // Fire-and-forget: learning must never block or fail the import.
+      void api("/categorize/learn", "POST", { rules: valid.slice(start, start + 200) }).catch(
+        () => undefined,
+      );
+    }
+  };
+  const categoriseImportRows = async () => {
+    if (!rows.length || !importAiConsent || importAiLoading) return;
+    const snapshot = rows;
+    const total = snapshot.length;
+    let updated = [...snapshot];
+    let categorised = 0;
+    let changed = 0;
+    let missing = 0;
+    let processed = 0;
+    try {
+      setImportAiLoading(true);
+      setError("");
+      setMessage("");
+      for (let start = 0; start < total; start += 60) {
+        const batch = snapshot.slice(start, start + 60);
+        setImportAiProgress(`Categorising ${Math.min(start + batch.length, total)}/${total}…`);
+        const data = await api("/categorize/ai", "POST", {
+          consent: true,
+          transactions: batch.map((row) => ({
+            label: row.label,
+            amount: Number(row.amount) || 0,
+            date: row.date,
+            kind: row.kind,
+            currentCategory: row.category || "",
+          })),
+        });
+        const seenIndices = new Set<number>();
+        for (const result of data.results || []) {
+          const rowIndex = start + Number(result.index);
+          if (!Number.isInteger(rowIndex) || rowIndex < start || rowIndex >= start + batch.length) continue;
+          if (seenIndices.has(rowIndex)) continue;
+          seenIndices.add(rowIndex);
+          const previous = updated[rowIndex];
+          if (!previous) continue;
+          if ((previous.category || "") !== result.category) changed += 1;
+          updated[rowIndex] = {
+            ...previous,
+            category: result.category,
+            kind: result.kindChanged && result.kind ? result.kind : previous.kind,
+            _confidence: Number(result.confidence) || 0,
+            _reason: result.reason || "",
+            _source: result.source === "learned" ? "learned" : "ai",
+            _aiCategorised: true,
+            _manualCategory: false,
+            _wasReview: [
+              "Recipient / merchant review",
+              "Credits / review",
+              "Transfers / review",
+              "",
+            ].includes((previous.category || "").trim()),
+          };
+          categorised += 1;
+        }
+        missing += batch.length - seenIndices.size;
+        processed += batch.length;
+        // Apply each successful batch immediately so a later failure keeps it.
+        setRows([...updated]);
+        setImportAiProgress(`Categorising ${processed}/${total}…`);
+      }
+      setMessage(
+        `AI categorised ${categorised} rows, ${changed} changed category` +
+          (missing > 0
+            ? `; ${missing} row${missing === 1 ? " was" : "s were"} not returned and ${missing === 1 ? "is" : "are"} unchanged — run categorisation again to retry ${missing === 1 ? "it" : "them"}.`
+            : ""),
+      );
+    } catch (e) {
+      const detail = e instanceof Error ? e.message : String(e);
+      setError(
+        categorised > 0 || processed > 0
+          ? `${detail} Categorised ${categorised} of ${total} rows before the failure; successful batches were kept and the remaining rows are unchanged.`
+          : detail,
+      );
+    } finally {
+      setImportAiLoading(false);
+      setImportAiProgress("");
+    }
+  };
 
   return (
     <Stack spacing={2.5}>
@@ -577,6 +670,7 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
                     form.append("file", file);
                     const data = await api("/import/preview", "POST", form);
                     setRows(data.rows);
+                    setImportAiConsent(false);
                     setImportWarning(data.warning || "");
                     setImportPage(1);
                     if (!data.rows.length)
@@ -592,10 +686,61 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
                 {rows.length} rows ready for review
               </Typography>
               <Stack spacing={1}>
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      checked={importAiConsent}
+                      disabled={importAiLoading}
+                      onChange={(e) => setImportAiConsent(e.target.checked)}
+                    />
+                  }
+                  label="I agree to send masked descriptions, amounts and dates from these preview rows to Gemini AI for categorisation. Learned merchant rules are applied instantly without AI."
+                />
+                <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
+                  <Button
+                    variant="outlined"
+                    sx={{ alignSelf: "flex-start" }}
+                    disabled={!importAiConsent || importAiLoading || operationLoading || rows.length === 0}
+                    startIcon={
+                      importAiLoading ? (
+                        <CircularProgress size={18} color="inherit" />
+                      ) : (
+                        <AutoAwesomeIcon />
+                      )
+                    }
+                    onClick={categoriseImportRows}
+                  >
+                    {importAiLoading ? importAiProgress || "Categorising…" : "Categorise with Gemini AI"}
+                  </Button>
+                  {importAiLoading && (
+                    <Typography variant="body2" color="text.secondary" aria-live="polite">
+                      {importAiProgress}
+                    </Typography>
+                  )}
+                </Stack>
+                {importAiLoading && <LinearProgress aria-label="Categorising import rows" />}
+                <Typography variant="caption" color="text.secondary">
+                  Every preview row is categorised. &quot;Recipient / merchant review&quot;, &quot;Credits /
+                  review&quot; and &quot;Transfers / review&quot; were placeholders the old rule-based system
+                  used when it couldn&apos;t identify a transaction — AI assigns a proper category to each one.
+                  Suggestions only update this preview: nothing is imported until you confirm below, and you can
+                  edit any category yourself.
+                </Typography>
+              </Stack>
+              <Stack spacing={1}>
                 {visibleRows.map((row, index) => {
                   const rowIndex = (importPage - 1) * importPageSize + index;
                   return (
-                    <Paper key={rowIndex} variant="outlined" sx={{ p: 1.5 }}>
+                    <Paper
+                      key={rowIndex}
+                      variant="outlined"
+                      sx={{
+                        p: 1.5,
+                        ...(row._wasReview
+                          ? { borderColor: "warning.main", bgcolor: "action.hover" }
+                          : {}),
+                      }}
+                    >
                       <Stack
                         direction={{ xs: "column", md: "row" }}
                         spacing={1}
@@ -603,6 +748,7 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
                         <TextField
                           label="Date"
                           value={row.date}
+                          sx={{ flex: 1, minWidth: 0 }}
                           onChange={(e) =>
                             updateRow(rowIndex, { date: e.target.value })
                           }
@@ -610,14 +756,32 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
                         <TextField
                           label="Description"
                           value={row.label}
+                          sx={{ flex: 2, minWidth: 0 }}
                           onChange={(e) =>
                             updateRow(rowIndex, { label: e.target.value })
+                          }
+                        />
+                        <TextField
+                          label="Category"
+                          value={row.category || ""}
+                          sx={{ flex: 1.5, minWidth: 0 }}
+                          onChange={(e) =>
+                            updateRow(rowIndex, {
+                              category: e.target.value,
+                              _manualCategory: true,
+                              _aiCategorised: false,
+                              _confidence: undefined,
+                              _reason: undefined,
+                              _source: undefined,
+                              _wasReview: undefined,
+                            })
                           }
                         />
                         <TextField
                           label="Amount"
                           type="number"
                           value={row.amount}
+                          sx={{ flex: 1, minWidth: 0 }}
                           onChange={(e) =>
                             updateRow(rowIndex, {
                               amount: Number(e.target.value),
@@ -628,6 +792,7 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
                           select
                           label="Type"
                           value={row.kind}
+                          sx={{ flex: 1, minWidth: 0 }}
                           onChange={(e) =>
                             updateRow(rowIndex, { kind: e.target.value })
                           }
@@ -665,6 +830,30 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
                           Remove
                         </Button>
                       </Stack>
+                      {row._source && (
+                        <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }} flexWrap="wrap">
+                          <Tooltip title={row._reason || ""}>
+                            <Chip
+                              size="small"
+                              color={row._source === "learned" ? "success" : "primary"}
+                              variant="outlined"
+                              label={
+                                row._source === "learned"
+                                  ? "Learned"
+                                  : `AI ${Math.round((Number(row._confidence) || 0) * 100)}%`
+                              }
+                            />
+                          </Tooltip>
+                          {row._wasReview && (
+                            <Chip size="small" color="warning" label="Leaving review bucket" />
+                          )}
+                          {row._reason && (
+                            <Typography variant="caption" color="text.secondary">
+                              {row._reason}
+                            </Typography>
+                          )}
+                        </Stack>
+                      )}
                     </Paper>
                   );
                 })}
@@ -678,12 +867,22 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
               <Button
                 variant="contained"
                 sx={{ alignSelf: "flex-start" }}
-                disabled={operationLoading || rows.length === 0}
+                disabled={operationLoading || importAiLoading || rows.length === 0}
                 startIcon={operationLoading ? <CircularProgress size={18} color="inherit" /> : undefined}
                 onClick={() =>
                   run(async () => {
-                    const result = await api("/import/commit", "POST", { rows });
+                    const learnRules = rows
+                      .filter((row) => row._aiCategorised || row._manualCategory)
+                      .map((row) => ({ label: row.label, category: row.category, kind: row.kind }));
+                    const cleanRows = rows.map((row) =>
+                      Object.fromEntries(
+                        Object.entries(row).filter(([key]) => !key.startsWith("_")),
+                      ),
+                    );
+                    const result = await api("/import/commit", "POST", { rows: cleanRows });
                     setRows([]);
+                    setImportAiConsent(false);
+                    learnImportRules(learnRules);
                     return `Import complete: ${result.inserted} new transaction${result.inserted === 1 ? "" : "s"} added; ${result.skipped} duplicate${result.skipped === 1 ? "" : "s"} skipped.`;
                   })
                 }

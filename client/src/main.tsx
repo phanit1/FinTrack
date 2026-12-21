@@ -50,6 +50,8 @@ import {
   MenuItem,
   Pagination,
   Paper,
+  Radio,
+  RadioGroup,
   Select,
   Stack,
   Collapse,
@@ -191,6 +193,27 @@ const detectSalary = (records: Entry[], month: string): SalaryInfo | null => {
   return null;
 };
 type AiBudgetRow = { category: string; amount: string; reason: string };
+type CategorizeResult = {
+  index: number;
+  id?: string;
+  category: string;
+  kind: string;
+  currentKind?: string;
+  kindChanged?: boolean;
+  confidence: number;
+  reason?: string;
+  source: "ai" | "learned";
+};
+type CategorizePreviewRow = {
+  record: Entry;
+  category: string;
+  kind: string;
+  kindChanged: boolean;
+  confidence: number;
+  reason: string;
+  source: "ai" | "learned";
+  selected: boolean;
+};
 
 async function api(path: string, method = "GET", body?: unknown) {
   const isFormData = body instanceof FormData;
@@ -567,6 +590,25 @@ const pages: Record<string, string[]> = {
   "Savings goals": ["goal"],
   "Bank accounts": ["account"],
 };
+// Categories that mean "not really categorised yet" — candidates for AI categorisation.
+const reviewCategories = new Set([
+  "Recipient / merchant review",
+  "Credits / review",
+  "Transfers / review",
+  "",
+]);
+// Every real transaction kind (income and borrowing included); budgets, cards,
+// EMIs, insurance, goals and accounts are records, not transactions.
+const categorisableKinds = [
+  "income",
+  "borrowing",
+  "expense",
+  "repayment",
+  "refund",
+  "transfer_in",
+  "transfer_out",
+  "credit_review",
+];
 const navGroups: Record<string, string[]> = {
   Overview: ["Dashboard", "Reports"],
   Money: ["Transactions", "Budgets", "Income & debt"],
@@ -1003,6 +1045,27 @@ function App({
   const [aiNotes, setAiNotes] = useState<string[]>([]);
   const [aiScaled, setAiScaled] = useState(false);
   const [aiReplaceConfirm, setAiReplaceConfirm] = useState(false);
+  const [catOpen, setCatOpen] = useState(false);
+  const [catConsent, setCatConsent] = useState(false);
+  const [catScope, setCatScope] = useState<"all" | "review">("all");
+  const [catLoading, setCatLoading] = useState(false);
+  const [catApplying, setCatApplying] = useState(false);
+  const [catProgress, setCatProgress] = useState("");
+  const [catError, setCatError] = useState("");
+  const [catPreview, setCatPreview] = useState<CategorizePreviewRow[] | null>(null);
+  const [catAlreadyCorrect, setCatAlreadyCorrect] = useState(0);
+  const [catMissing, setCatMissing] = useState(0);
+  const [suggestConsent, setSuggestConsent] = useState(
+    () => localStorage.getItem("fintrack-ai-categorise-consent") === "true",
+  );
+  const [suggestLoading, setSuggestLoading] = useState(false);
+  const [suggestError, setSuggestError] = useState("");
+  const [suggestInfo, setSuggestInfo] = useState<{
+    confidence: number;
+    reason: string;
+    source: "ai" | "learned";
+    category: string;
+  } | null>(null);
   const resetToken = new URLSearchParams(location.search).get("reset");
   const request = async (path: string, method = "GET", body?: unknown) => {
     setBusyRequests((value) => value + 1);
@@ -1234,6 +1297,202 @@ function App({
   const budgetAlerts = chart
     .filter((row) => row.limit > 0 && row.spent / row.limit >= 0.8)
     .sort((a, b) => b.spent / b.limit - a.spent / a.limit);
+  const learnCategories = async (
+    rules: { label: string; category: string; kind: string }[],
+  ) => {
+    const valid = rules.filter((rule) => rule.label?.trim() && rule.category?.trim() && rule.kind);
+    for (let start = 0; start < valid.length; start += 200) {
+      // Learning must never block or fail the action that triggered it.
+      await api("/categorize/learn", "POST", { rules: valid.slice(start, start + 200) }).catch(
+        () => undefined,
+      );
+    }
+  };
+  const catAllCandidates = records.filter((r) => categorisableKinds.includes(r.kind));
+  const catReviewCandidates = catAllCandidates.filter((r) =>
+    reviewCategories.has((r.category || "").trim()),
+  );
+  // Default scope is every transaction; "review" narrows to uncategorised ones.
+  const catCandidates = catScope === "all" ? catAllCandidates : catReviewCandidates;
+  const openCategorise = () => {
+    setCatConsent(false);
+    setCatScope("all");
+    setCatError("");
+    setCatProgress("");
+    setCatPreview(null);
+    setCatAlreadyCorrect(0);
+    setCatMissing(0);
+    setCatOpen(true);
+  };
+  const generateCategorisation = async () => {
+    const candidates = catCandidates;
+    if (!candidates.length || !catConsent || catLoading) return;
+    const total = candidates.length;
+    const previewRows: CategorizePreviewRow[] = [];
+    let alreadyCorrect = 0;
+    let missing = 0;
+    let processed = 0;
+    try {
+      setCatLoading(true);
+      setCatError("");
+      setCatPreview(null);
+      setCatAlreadyCorrect(0);
+      setCatMissing(0);
+      for (let start = 0; start < total; start += 60) {
+        const batch = candidates.slice(start, start + 60);
+        setCatProgress(`Categorising ${Math.min(start + batch.length, total)}/${total}…`);
+        const data = await request("/categorize/ai", "POST", {
+          consent: true,
+          transactions: batch.map((r) => ({
+            id: r.id,
+            label: r.label,
+            amount: Number(r.amount) || 0,
+            date: r.date,
+            kind: r.kind,
+            currentCategory: r.category || "",
+          })),
+        });
+        const seenIndices = new Set<number>();
+        for (const result of (data.results || []) as CategorizeResult[]) {
+          const record =
+            batch[Number(result.index)] ??
+            batch.find((r) => result.id && r.id === result.id);
+          if (!record) continue;
+          const batchIndex = batch.indexOf(record);
+          if (seenIndices.has(batchIndex)) continue;
+          seenIndices.add(batchIndex);
+          const kindChanged = !!result.kindChanged && !!result.kind && result.kind !== record.kind;
+          if (result.category === record.category && !kindChanged) {
+            alreadyCorrect += 1;
+            continue;
+          }
+          const confidence = Number(result.confidence) || 0;
+          previewRows.push({
+            record,
+            category: result.category,
+            kind: kindChanged ? result.kind : record.kind,
+            kindChanged,
+            confidence,
+            reason: result.reason || "",
+            source: result.source === "learned" ? "learned" : "ai",
+            selected: result.source === "learned" || confidence >= 0.6,
+          });
+        }
+        missing += batch.length - seenIndices.size;
+        processed += batch.length;
+        setCatPreview([...previewRows]);
+        setCatAlreadyCorrect(alreadyCorrect);
+        setCatMissing(missing);
+        setCatProgress(`Categorising ${processed}/${total}…`);
+      }
+    } catch (e) {
+      const detail = e instanceof Error ? e.message : String(e);
+      setCatError(
+        processed > 0
+          ? `${detail} ${processed} of ${total} transactions were checked before the failure; the suggestions below can still be applied.`
+          : detail,
+      );
+      if (processed > 0) {
+        setCatPreview([...previewRows]);
+        setCatAlreadyCorrect(alreadyCorrect);
+        setCatMissing(missing);
+      }
+    } finally {
+      setCatLoading(false);
+      setCatProgress("");
+    }
+  };
+  const applyCategorisation = async () => {
+    const selected = (catPreview || []).filter((row) => row.selected);
+    if (!selected.length || catApplying) return;
+    let applied = 0;
+    let failed = 0;
+    const appliedIds = new Set<string>();
+    const appliedRules: { label: string; category: string; kind: string }[] = [];
+    try {
+      setCatApplying(true);
+      setCatError("");
+      for (let index = 0; index < selected.length; index += 1) {
+        const row = selected[index];
+        setCatProgress(`Applying ${index + 1}/${selected.length}…`);
+        try {
+          await request("/records/" + row.record.id, "PUT", {
+            ...row.record,
+            category: row.category,
+            kind: row.kind,
+          });
+          applied += 1;
+          if (row.record.id) appliedIds.add(row.record.id);
+          appliedRules.push({ label: row.record.label, category: row.category, kind: row.kind });
+        } catch {
+          failed += 1;
+        }
+      }
+      await learnCategories(appliedRules);
+      await load();
+      if (applied > 0)
+        setSnackbar(`Categorised ${applied} transaction${applied === 1 ? "" : "s"}`);
+      if (failed > 0) {
+        // Keep the dialog open with only the failed rows so they can be retried.
+        setCatPreview((rows) => (rows || []).filter((row) => !row.record.id || !appliedIds.has(row.record.id)));
+        setCatError(
+          `${failed} transaction${failed === 1 ? "" : "s"} could not be updated and ${failed === 1 ? "is" : "are"} still shown below. The rest were applied.`,
+        );
+      } else {
+        setCatOpen(false);
+      }
+    } finally {
+      setCatApplying(false);
+      setCatProgress("");
+    }
+  };
+  const suggestCategoryForEdit = async () => {
+    if (!edit || !edit.label.trim() || !suggestConsent || suggestLoading) return;
+    try {
+      setSuggestLoading(true);
+      setSuggestError("");
+      setSuggestInfo(null);
+      const data = await request("/categorize/ai", "POST", {
+        consent: true,
+        transactions: [
+          {
+            id: edit.id,
+            label: edit.label.trim(),
+            amount: Number(edit.amount) || 0,
+            date: edit.date,
+            kind: edit.kind,
+            currentCategory: edit.category || "",
+          },
+        ],
+      });
+      const result = (data.results || [])[0] as CategorizeResult | undefined;
+      if (!result) throw Error("AI did not return a category suggestion.");
+      setEdit((current) =>
+        current
+          ? {
+              ...current,
+              category: result.category,
+              kind: result.kindChanged && result.kind ? result.kind : current.kind,
+            }
+          : current,
+      );
+      setSuggestInfo({
+        confidence: Number(result.confidence) || 0,
+        reason: result.reason || "",
+        source: result.source === "learned" ? "learned" : "ai",
+        category: result.category,
+      });
+    } catch (e) {
+      setSuggestError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSuggestLoading(false);
+    }
+  };
+  // A suggestion belongs to one description; clear it when the dialog moves on.
+  useEffect(() => {
+    setSuggestError("");
+    setSuggestInfo(null);
+  }, [edit?.id, edit?.label]);
   const exportCsv = () => {
     const rows = [
       ["Date", "Type", "Description", "Category", "Amount (INR)", "Method", "Recurring"],
@@ -1260,17 +1519,30 @@ function App({
   };
   const save = async () => {
     if (!edit) return;
+    const savedEdit = edit;
+    const original = savedEdit.id ? records.find((r) => r.id === savedEdit.id) : undefined;
     try {
       setSaveLoading(true);
       setError("");
       await request(
-        "/records" + (edit.id ? "/" + edit.id : ""),
-        edit.id ? "PUT" : "POST",
-        edit,
+        "/records" + (savedEdit.id ? "/" + savedEdit.id : ""),
+        savedEdit.id ? "PUT" : "POST",
+        savedEdit,
       );
+      if (
+        categorisableKinds.includes(savedEdit.kind) &&
+        savedEdit.label.trim() &&
+        savedEdit.category.trim() &&
+        (!savedEdit.id || !original || original.category !== savedEdit.category)
+      ) {
+        // Fire-and-forget: never block or fail the save.
+        void learnCategories([
+          { label: savedEdit.label, category: savedEdit.category, kind: savedEdit.kind },
+        ]);
+      }
       setEdit(null);
       setError("");
-      setSnackbar(edit.id ? "Record updated" : "Record added");
+      setSnackbar(savedEdit.id ? "Record updated" : "Record added");
       load();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -2043,7 +2315,16 @@ function App({
                     {page === "Savings goals" ? " (all time)" : ` in ${dayjs(`${month}-01`).format("MMMM YYYY")}`}
                   </Typography>
                 </Box>
-                <Stack direction="row" spacing={1}>
+                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                  {page === "Transactions" && (
+                    <Button
+                      variant="outlined"
+                      startIcon={<AutoAwesomeIcon />}
+                      onClick={openCategorise}
+                    >
+                      AI categorise
+                    </Button>
+                  )}
                   <Button
                     variant="outlined"
                     startIcon={<DownloadIcon />}
@@ -2513,6 +2794,234 @@ function App({
         </DialogActions>
       </Dialog>
       <Dialog
+        open={catOpen}
+        onClose={() => !catLoading && !catApplying && setCatOpen(false)}
+        fullWidth
+        maxWidth="md"
+      >
+        <DialogTitle>
+          <Stack direction="row" spacing={1.5} alignItems="center">
+            <AutoAwesomeIcon color="primary" />
+            <span>AI categorise transactions</span>
+          </Stack>
+        </DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={2}>
+            <Typography color="text.secondary">
+              &quot;Recipient / merchant review&quot;, &quot;Credits / review&quot; and &quot;Transfers /
+              review&quot; were placeholders the old rule-based system used when it couldn&apos;t identify a
+              transaction. AI now assigns a proper category to each one — and, by default, re-checks every
+              other transaction too, across all months (not just {monthName}) and all transaction types
+              including income. You approve every change before anything is saved: transactions that already
+              look correct are left untouched, and only changed rows can be applied.
+            </Typography>
+            <Alert severity="info" variant="outlined">
+              {catAllCandidates.length} transaction{catAllCandidates.length === 1 ? "" : "s"} in total ·{" "}
+              {catReviewCandidates.length} still in a review placeholder category.{" "}
+              {catCandidates.length} will be checked with the scope below.
+            </Alert>
+            <RadioGroup
+              aria-label="Categorisation scope"
+              value={catScope}
+              onChange={(e) => {
+                setCatScope(e.target.value as "all" | "review");
+                setCatPreview(null);
+                setCatAlreadyCorrect(0);
+                setCatMissing(0);
+                setCatError("");
+              }}
+            >
+              <FormControlLabel
+                value="all"
+                control={<Radio disabled={catLoading || catApplying} />}
+                label={`All transactions (${catAllCandidates.length}) — recommended`}
+              />
+              <FormControlLabel
+                value="review"
+                control={<Radio disabled={catLoading || catApplying} />}
+                label={`Only uncategorised / review ones (${catReviewCandidates.length})`}
+              />
+            </RadioGroup>
+            <FormControlLabel
+              control={
+                <Checkbox
+                  checked={catConsent}
+                  disabled={catLoading || catApplying}
+                  onChange={(e) => setCatConsent(e.target.checked)}
+                />
+              }
+              label="I agree to send masked labels, amounts and dates for these transactions to Gemini AI for categorisation. Learned merchant rules are applied instantly without AI."
+            />
+            {catCandidates.length === 0 && (
+              <Alert severity="warning" variant="outlined">
+                No transactions to categorise in this scope{catScope === "review" ? " — switch to “All transactions” to re-check everything" : ""}.
+              </Alert>
+            )}
+            {catError && <Alert severity="error">{catError}</Alert>}
+            {catMissing > 0 && !catLoading && (
+              <Alert severity="warning" variant="outlined">
+                {catMissing} transaction{catMissing === 1 ? " was" : "s were"} not returned by the
+                categorisation service and {catMissing === 1 ? "is" : "are"} unchanged — regenerate to try
+                those again. No transaction is left in a review placeholder by a returned result.
+              </Alert>
+            )}
+            {(catLoading || catApplying) && (
+              <Stack spacing={1}>
+                <LinearProgress aria-label="Categorising transactions" />
+                <Typography variant="body2" color="text.secondary" aria-live="polite">
+                  {catProgress}
+                </Typography>
+              </Stack>
+            )}
+            {catPreview !== null && !catLoading && (
+              <>
+                <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                  <Typography variant="subtitle1" sx={{ fontWeight: 700, flex: 1, minWidth: 200 }}>
+                    {catPreview.length} suggested change{catPreview.length === 1 ? "" : "s"} ·{" "}
+                    {catAlreadyCorrect} already look{catAlreadyCorrect === 1 ? "s" : ""} correct
+                  </Typography>
+                  {catPreview.length > 0 && (
+                    <>
+                      <Button
+                        size="small"
+                        disabled={catApplying}
+                        onClick={() =>
+                          setCatPreview(catPreview.map((row) => ({ ...row, selected: true })))
+                        }
+                      >
+                        Select all
+                      </Button>
+                      <Button
+                        size="small"
+                        disabled={catApplying}
+                        onClick={() =>
+                          setCatPreview(catPreview.map((row) => ({ ...row, selected: false })))
+                        }
+                      >
+                        Select none
+                      </Button>
+                    </>
+                  )}
+                </Stack>
+                {catPreview.length === 0 ? (
+                  <Alert severity="success" variant="outlined">
+                    No changes suggested — these transactions already look correctly categorised.
+                  </Alert>
+                ) : (
+                  <Box sx={{ maxHeight: 420, overflowY: "auto", pr: 0.5 }}>
+                    <Stack spacing={1}>
+                      {catPreview.map((row, index) => (
+                        <Paper
+                          key={row.record.id || index}
+                          variant="outlined"
+                          sx={{
+                            p: 1.5,
+                            ...(reviewCategories.has((row.record.category || "").trim())
+                              ? { borderColor: "warning.main", bgcolor: "action.hover" }
+                              : {}),
+                          }}
+                        >
+                          <Stack direction="row" spacing={1} alignItems="flex-start">
+                            <Checkbox
+                              checked={row.selected}
+                              disabled={catApplying}
+                              inputProps={{
+                                "aria-label": `Apply suggestion for ${row.record.label}`,
+                              }}
+                              onChange={(e) =>
+                                setCatPreview(
+                                  catPreview.map((item, i) =>
+                                    i === index ? { ...item, selected: e.target.checked } : item,
+                                  ),
+                                )
+                              }
+                            />
+                            <Box sx={{ flex: 1, minWidth: 0 }}>
+                              <Typography fontWeight={700} sx={{ overflowWrap: "anywhere" }}>
+                                {row.record.label}
+                              </Typography>
+                              <Typography variant="caption" color="text.secondary">
+                                {formatDate(row.record.date)} · {money(Number(row.record.amount))}
+                              </Typography>
+                              <Stack
+                                direction="row"
+                                spacing={0.75}
+                                alignItems="center"
+                                flexWrap="wrap"
+                                useFlexGap
+                                sx={{ mt: 0.5 }}
+                              >
+                                <Typography variant="body2">
+                                  {row.record.category || "(empty)"} → <strong>{row.category}</strong>
+                                </Typography>
+                                {reviewCategories.has((row.record.category || "").trim()) && (
+                                  <Chip
+                                    size="small"
+                                    color="warning"
+                                    label="Leaving review bucket"
+                                  />
+                                )}
+                                {row.kindChanged && (
+                                  <Chip
+                                    size="small"
+                                    color="warning"
+                                    variant="outlined"
+                                    label={`${kindLabel(row.record.kind)} → ${kindLabel(row.kind)}`}
+                                  />
+                                )}
+                                <Chip
+                                  size="small"
+                                  color={row.source === "learned" ? "success" : "primary"}
+                                  variant="outlined"
+                                  label={`${row.source === "learned" ? "Learned" : "AI"} · ${Math.round(row.confidence * 100)}%`}
+                                />
+                              </Stack>
+                              {row.reason && (
+                                <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
+                                  {row.reason}
+                                </Typography>
+                              )}
+                            </Box>
+                          </Stack>
+                        </Paper>
+                      ))}
+                    </Stack>
+                  </Box>
+                )}
+                <Typography variant="caption" color="text.secondary">
+                  Low-confidence suggestions (under 60%) start unticked — tick any you agree with before applying.
+                </Typography>
+              </>
+            )}
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 2, flexWrap: "wrap", gap: 1 }}>
+          <Button onClick={() => setCatOpen(false)} disabled={catLoading || catApplying}>
+            Cancel
+          </Button>
+          <Button
+            variant={catPreview === null ? "contained" : "outlined"}
+            startIcon={catLoading ? <CircularProgress size={16} color="inherit" /> : <AutoAwesomeIcon />}
+            disabled={!catConsent || catCandidates.length === 0 || catLoading || catApplying}
+            onClick={generateCategorisation}
+          >
+            {catLoading ? catProgress || "Categorising…" : catPreview === null ? "Categorise with Gemini AI" : "Regenerate"}
+          </Button>
+          {catPreview !== null && catPreview.length > 0 && (
+            <Button
+              variant="contained"
+              disabled={catApplying || catLoading || !catPreview.some((row) => row.selected)}
+              startIcon={catApplying ? <CircularProgress size={16} color="inherit" /> : undefined}
+              onClick={applyCategorisation}
+            >
+              {catApplying
+                ? catProgress || "Applying…"
+                : `Apply selected (${catPreview.filter((row) => row.selected).length})`}
+            </Button>
+          )}
+        </DialogActions>
+      </Dialog>
+      <Dialog
         open={!!edit}
         onClose={() => setEdit(null)}
         fullWidth
@@ -2553,6 +3062,61 @@ function App({
                   />
                 )}
               />
+              {categorisableKinds.includes(edit.kind) && (
+                <Stack spacing={1}>
+                  <FormControlLabel
+                    control={
+                      <Checkbox
+                        checked={suggestConsent}
+                        onChange={(e) => {
+                          setSuggestConsent(e.target.checked);
+                          localStorage.setItem(
+                            "fintrack-ai-categorise-consent",
+                            String(e.target.checked),
+                          );
+                        }}
+                      />
+                    }
+                    label="I agree to send the masked description, amount and date to Gemini AI for a category suggestion. Learned merchant rules are applied instantly without AI."
+                  />
+                  <Button
+                    variant="outlined"
+                    sx={{ alignSelf: "flex-start" }}
+                    disabled={!suggestConsent || !edit.label.trim() || suggestLoading}
+                    startIcon={
+                      suggestLoading ? (
+                        <CircularProgress size={16} color="inherit" />
+                      ) : (
+                        <AutoAwesomeIcon />
+                      )
+                    }
+                    onClick={suggestCategoryForEdit}
+                  >
+                    {suggestLoading ? "Suggesting…" : "Suggest category with AI"}
+                  </Button>
+                  {!edit.label.trim() && (
+                    <Typography variant="caption" color="text.secondary">
+                      Enter a description first, then ask AI to suggest a category. You can always override it.
+                    </Typography>
+                  )}
+                  {suggestError && <Alert severity="error">{suggestError}</Alert>}
+                  {suggestInfo && (
+                    <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                      <Chip
+                        size="small"
+                        color={suggestInfo.source === "learned" ? "success" : "primary"}
+                        variant="outlined"
+                        label={`${suggestInfo.source === "learned" ? "Learned" : "AI"} · ${Math.round(suggestInfo.confidence * 100)}%`}
+                      />
+                      <Typography variant="caption" color="text.secondary">
+                        Suggested “{suggestInfo.category}”
+                        {suggestInfo.reason ? ` — ${suggestInfo.reason}` : ""}. Edit the category above if you
+                        disagree.
+                      </Typography>
+                    </Stack>
+                  )}
+                </Stack>
+              )}
               <TextField
                 label={edit.kind === "goal" ? "Target amount" : "Amount"}
                 type="number"
