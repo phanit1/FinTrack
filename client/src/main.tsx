@@ -1,4 +1,5 @@
 import { Advanced } from "./Advanced";
+import { detectSalary, summarizeMonth, type MoneySummary } from "./money";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import InfoIcon from "@mui/icons-material/Info";
@@ -161,37 +162,6 @@ const money = (n: number) =>
     maximumFractionDigits: 0,
   }).format(n);
 
-// Salary-cycle rule: salary credited in the last ~10 days of the previous
-// month funds the selected month (e.g. credited 30 Nov, spent in December).
-// Falls back to a salary credited in the first 5 days of the selected month.
-type SalaryInfo = { amount: number; date: string; source: "previous-month" | "selected-month-early" };
-const detectSalary = (records: Entry[], month: string): SalaryInfo | null => {
-  const previousMonth = dayjs(`${month}-01`).subtract(1, "month");
-  const windowStart = previousMonth.endOf("month").subtract(9, "day").format("YYYY-MM-DD");
-  const candidates = records.filter(
-    (r) =>
-      r.kind === "income" &&
-      Number(r.amount) > 0 &&
-      (r.category.trim().toLowerCase() === "salary" || /salary/i.test(r.label)),
-  );
-  const pickLatest = (rows: Entry[]) => {
-    if (!rows.length) return null;
-    const latestDate = rows.map((r) => r.date).sort().at(-1) as string;
-    return {
-      amount: rows.filter((r) => r.date === latestDate).reduce((sum, r) => sum + Number(r.amount), 0),
-      date: latestDate,
-    };
-  };
-  const prev = pickLatest(
-    candidates.filter((r) => r.date.slice(0, 7) === previousMonth.format("YYYY-MM") && r.date >= windowStart),
-  );
-  if (prev) return { ...prev, source: "previous-month" };
-  const early = pickLatest(
-    candidates.filter((r) => r.date.slice(0, 7) === month && Number(r.date.slice(8, 10)) <= 5),
-  );
-  if (early) return { ...early, source: "selected-month-early" };
-  return null;
-};
 type AiBudgetRow = { category: string; amount: string; reason: string };
 type CategorizeResult = {
   index: number;
@@ -874,11 +844,15 @@ function StatCard({
   value,
   warm = false,
   hint,
+  actionLabel,
+  onAction,
 }: {
   label: string;
-  value: number;
+  value: number | string;
   warm?: boolean;
   hint?: string;
+  actionLabel?: string;
+  onAction?: () => void;
 }) {
   return (
     <Card
@@ -909,14 +883,19 @@ function StatCard({
         </Typography>
         <Typography
           variant="h5"
-          color={value < 0 ? "error.main" : warm ? "secondary.main" : "text.primary"}
+          color={typeof value === "number" && value < 0 ? "error.main" : warm ? "secondary.main" : "text.primary"}
         >
-          {money(value)}
+          {typeof value === "number" ? money(value) : value}
         </Typography>
         {hint && (
-          <Typography variant="caption" color="text.secondary">
+          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5, lineHeight: 1.45 }}>
             {hint}
           </Typography>
+        )}
+        {actionLabel && onAction && (
+          <Button size="small" variant="outlined" onClick={onAction} sx={{ mt: 1 }}>
+            {actionLabel}
+          </Button>
         )}
       </CardContent>
     </Card>
@@ -928,24 +907,21 @@ type ChartRow = { category: string; limit: number; spent: number };
 function ReportsView({
   month,
   chart,
-  allocatedIncome,
-  spending,
-  repayments,
-  budget,
+  summary,
+  onCreateBudget,
 }: {
   month: string;
   chart: ChartRow[];
-  allocatedIncome: number;
-  spending: number;
-  repayments: number;
-  budget: number;
+  summary: MoneySummary;
+  onCreateBudget: () => void;
 }) {
+  const { availableIncome: allocatedIncome, spending, repayments, budget } = summary;
   const theme = useTheme();
   const colors = CHART_COLORS;
   const ranked = [...chart].sort((a, b) => b.spent - a.spent);
   const spentCategories = ranked.filter((row) => row.spent > 0);
   const totalSpent = spentCategories.reduce((sum, row) => sum + row.spent, 0);
-  const remaining = budget - spending;
+  const remaining = summary.budgetRemaining;
 
   return (
     <Stack spacing={3}>
@@ -969,6 +945,9 @@ function ReportsView({
             <Box sx={{ minWidth: { sm: 190 }, alignSelf: { sm: "center" }, textAlign: { sm: "right" } }}>
               <Typography variant="body2" sx={{ color: "rgba(255,255,255,.7)" }}>Available income</Typography>
               <Typography variant="h4" sx={{ color: "white" }}>{money(allocatedIncome)}</Typography>
+              <Typography variant="body2" sx={{ color: "rgba(255,255,255,.72)" }}>
+                Salary {money(summary.salaryAmount)} · Other credits {money(summary.otherIncome + summary.otherCredits)}
+              </Typography>
               <Typography variant="body2" sx={{ color: "rgba(255,255,255,.72)" }}>{spentCategories.length} active spending categories</Typography>
             </Box>
           </Stack>
@@ -977,14 +956,41 @@ function ReportsView({
 
       <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))", gap: 2 }}>
         {[
-          ["Total spending", spending, "linear-gradient(150deg,rgba(212,167,44,.22),rgba(212,167,44,.06))"],
-          ["Card repayments", repayments, "linear-gradient(150deg,rgba(14,165,164,.20),rgba(14,165,164,.05))"],
-          ["Budget remaining", remaining, remaining < 0 ? "linear-gradient(150deg,rgba(217,45,78,.18),rgba(217,45,78,.05))" : "linear-gradient(150deg,rgba(14,164,122,.22),rgba(14,164,122,.05))"],
-        ].map(([label, value, background]) => (
-          <Card key={String(label)} sx={{ background, border: "none", boxShadow: "0 18px 38px rgba(4,18,30,.14)" }}>
+          {
+            label: "Total spending",
+            value: money(spending),
+            hint: summary.refunds > 0 ? `Expenses minus ${money(summary.refunds)} refunds` : "All expenses this month",
+            background: "linear-gradient(150deg,rgba(212,167,44,.22),rgba(212,167,44,.06))",
+          },
+          {
+            label: "Card repayments",
+            value: money(repayments),
+            hint: "Card/loan payments, separate from spending",
+            background: "linear-gradient(150deg,rgba(14,165,164,.20),rgba(14,165,164,.05))",
+          },
+          {
+            label: "Budget remaining",
+            value: remaining === null ? "No budget yet" : money(remaining),
+            hint:
+              remaining === null
+                ? "Create a budget to track what's left"
+                : `${Math.round(summary.budgetUsedPct ?? 0)}% of ${money(budget)} budget used${remaining < 0 ? " · over budget" : ""}`,
+            background:
+              remaining !== null && remaining < 0
+                ? "linear-gradient(150deg,rgba(217,45,78,.18),rgba(217,45,78,.05))"
+                : "linear-gradient(150deg,rgba(14,164,122,.22),rgba(14,164,122,.05))",
+          },
+        ].map((card) => (
+          <Card key={card.label} sx={{ background: card.background, border: "none", boxShadow: "0 18px 38px rgba(4,18,30,.14)" }}>
             <CardContent>
-              <Typography variant="body2" color="text.secondary">{String(label)}</Typography>
-              <Typography variant="h5" sx={{ mt: 1, fontWeight: 850 }}>{money(Number(value))}</Typography>
+              <Typography variant="body2" color="text.secondary">{card.label}</Typography>
+              <Typography variant="h5" sx={{ mt: 1, fontWeight: 850 }}>{card.value}</Typography>
+              <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>{card.hint}</Typography>
+              {card.label === "Budget remaining" && remaining === null && (
+                <Button size="small" variant="outlined" onClick={onCreateBudget} sx={{ mt: 1 }}>
+                  Create budget with AI
+                </Button>
+              )}
             </CardContent>
           </Card>
         ))}
@@ -1228,28 +1234,14 @@ function App({
     (recordPage - 1) * recordPageSize,
     recordPage * recordPageSize,
   );
-  const total = (kind: string) =>
-    filtered
-      .filter((r) => r.kind === kind)
-      .reduce((sum, r) => sum + Number(r.amount), 0);
-  const spending = total("expense") - total("refund");
-  const repayments = total("repayment");
-  const budget = total("budget");
-  const salaryForMonth = (targetMonth: string) =>
-    records
-      .filter(
-        (r) =>
-          r.kind === "income" &&
-          r.date.slice(0, 7) === targetMonth &&
-          (r.category === "Salary" || /salary/i.test(r.label)),
-      )
-      .reduce((sum, r) => sum + Number(r.amount), 0);
-  // Salary credited at month-end becomes the available income for the following month.
+  // Money definitions live in money.ts (tested): available income is the
+  // previous month-end salary plus other genuine credits; refunds net
+  // against spending; budget remaining is null when no budget exists.
+  const summary = summarizeMonth(records, month);
+  const { spending, repayments, budget } = summary;
   const previousMonth = dayjs(`${month}-01`)
     .subtract(1, "month")
     .format("YYYY-MM");
-  const allocatedIncome =
-    total("income") - salaryForMonth(month) + salaryForMonth(previousMonth);
   const salaryInfo = detectSalary(records, month);
   const existingBudgets = filtered.filter((r) => r.kind === "budget");
   const monthName = dayjs(`${month}-01`).format("MMMM YYYY");
@@ -1358,13 +1350,11 @@ function App({
   const trend = Array.from({ length: 6 }, (_, i) => {
     const m = dayjs(`${month}-01`).subtract(5 - i, "month");
     const key = m.format("YYYY-MM");
-    const rows = records.filter((r) => r.date.slice(0, 7) === key);
-    const sumKind = (kind: string) =>
-      rows.filter((r) => r.kind === kind).reduce((sum, r) => sum + Number(r.amount), 0);
+    const monthSummary = summarizeMonth(records, key);
     return {
       month: m.format("MMM"),
-      Income: sumKind("income"),
-      Spending: Math.max(0, sumKind("expense") - sumKind("refund")),
+      Income: monthSummary.availableIncome,
+      Spending: Math.max(0, monthSummary.spending),
     };
   });
   const goals = records.filter((r) => r.kind === "goal");
@@ -2158,9 +2148,9 @@ function App({
                   <Box sx={{ textAlign: { sm: "right" } }}>
                     <Typography variant="body2" sx={{ color: "rgba(238,246,243,.7)", letterSpacing: ".08em", textTransform: "uppercase", fontSize: 11, fontWeight: 800 }}>Net cash flow</Typography>
                     <Typography variant="h4" sx={{ color: "#f2d488", position: "relative", zIndex: 1 }}>
-                      {money(allocatedIncome + total("borrowing") + total("transfer_in") + total("credit_review") - spending - repayments - total("transfer_out"))}
+                      {money(summary.netCashFlow)}
                     </Typography>
-                    <Typography variant="body2" sx={{ color: "rgba(238,246,243,.7)" }}>Change the month above to explore</Typography>
+                    <Typography variant="body2" sx={{ color: "rgba(238,246,243,.7)" }}>Available + borrowed + transfers in − spending − repayments − transfers out</Typography>
                   </Box>
                 </Stack>
               </CardContent>
@@ -2172,39 +2162,51 @@ function App({
                 gap: 2,
               }}
             >
-              {[
-                ["Available income", allocatedIncome],
-                ["Borrowed funds", total("borrowing")],
-                ["Direct spending", spending],
-                ["Card repayments", repayments],
-                [
-                  "Net cash flow",
-                  allocatedIncome +
-                    total("borrowing") +
-                    total("transfer_in") +
-                    total("credit_review") -
-                    spending -
-                    repayments -
-                    total("transfer_out"),
-                ],
-                ["Budget remaining", budget - spending],
-              ].map(([label, value], index) => (
-                <StatCard
-                  key={String(label)}
-                  label={String(label)}
-                  value={Number(value)}
-                  warm={index === 2 || index === 3}
-                  hint={
-                    label === "Direct spending" && budget > 0
-                      ? `${Math.round((spending / budget) * 100)}% of ${money(budget)} budget used`
-                      : label === "Budget remaining" && budget > 0
-                        ? spending > budget
-                          ? "Over budget this month"
-                          : "Left to spend this month"
-                        : undefined
-                  }
-                />
-              ))}
+              <StatCard
+                label="Available income"
+                value={summary.availableIncome}
+                hint={
+                  summary.salary
+                    ? `Salary ${money(summary.salaryAmount)} credited ${formatDate(summary.salary.date)} · Other credits ${money(summary.otherIncome + summary.otherCredits)}`
+                    : `No salary credit found · Other credits ${money(summary.otherIncome + summary.otherCredits)}`
+                }
+              />
+              <StatCard
+                label="Borrowed funds"
+                value={summary.borrowed}
+                hint="Loans taken this month — not counted as income"
+              />
+              <StatCard
+                label="Direct spending"
+                value={spending}
+                warm
+                hint={
+                  (summary.refunds > 0 ? `Expenses minus ${money(summary.refunds)} refunds` : "All expenses this month") +
+                  (budget > 0 ? ` · ${Math.round(summary.budgetUsedPct ?? 0)}% of ${money(budget)} budget used` : "")
+                }
+              />
+              <StatCard
+                label="Card repayments"
+                value={repayments}
+                warm
+                hint="Card/loan payments, separate from spending"
+              />
+              <StatCard
+                label="Net cash flow"
+                value={summary.netCashFlow}
+                hint={`Available + borrowed ${money(summary.borrowed)} + transfers in ${money(summary.transfersIn)} − spending − repayments − transfers out ${money(summary.transfersOut)}`}
+              />
+              <StatCard
+                label="Budget remaining"
+                value={summary.budgetRemaining === null ? "No budget yet" : summary.budgetRemaining}
+                hint={
+                  summary.budgetRemaining === null
+                    ? "No budget created for this month yet"
+                    : `${Math.round(summary.budgetUsedPct ?? 0)}% of ${money(budget)} budget used${summary.budgetRemaining < 0 ? " · over budget" : " · left to spend"}`
+                }
+                actionLabel={summary.budgetRemaining === null ? "Create budget with AI" : undefined}
+                onAction={summary.budgetRemaining === null ? () => { setPage("Budgets"); openAiBudget(); } : undefined}
+              />
             </Box>
             {budgetAlerts.length > 0 && (
               <Alert severity={budgetAlerts.some((row) => row.spent > row.limit) ? "error" : "warning"}>
@@ -2389,10 +2391,8 @@ function App({
           <ReportsView
             month={month}
             chart={chart}
-            allocatedIncome={allocatedIncome}
-            spending={spending}
-            repayments={repayments}
-            budget={budget}
+            summary={summary}
+            onCreateBudget={() => { setPage("Budgets"); openAiBudget(); }}
           />
         ) : (
           <Stack spacing={3}>
