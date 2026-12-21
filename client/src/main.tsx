@@ -16,6 +16,15 @@ import MenuIcon from "@mui/icons-material/Menu";
 import RepeatIcon from "@mui/icons-material/Repeat";
 import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
 import TrendingUpIcon from "@mui/icons-material/TrendingUp";
+import VisibilityIcon from "@mui/icons-material/Visibility";
+import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
+import EmailOutlinedIcon from "@mui/icons-material/EmailOutlined";
+import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
+import ShieldOutlinedIcon from "@mui/icons-material/ShieldOutlined";
+import SavingsOutlinedIcon from "@mui/icons-material/SavingsOutlined";
+import CalendarMonthOutlinedIcon from "@mui/icons-material/CalendarMonthOutlined";
+import InsightsOutlinedIcon from "@mui/icons-material/InsightsOutlined";
+import ArrowForwardIcon from "@mui/icons-material/ArrowForward";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import {
   useTheme,
@@ -308,6 +317,14 @@ const makeTheme = (mode: "light" | "dark") => {
           "@keyframes ftFloat": {
             "0%,100%": { transform: "translateY(0)" },
             "50%": { transform: "translateY(-8px)" },
+          },
+          "@keyframes ftAurora": {
+            "0%,100%": { transform: "translate3d(0,0,0) scale(1)", opacity: .75 },
+            "50%": { transform: "translate3d(3%,-2%,0) scale(1.08)", opacity: 1 },
+          },
+          "@keyframes ftChartDraw": {
+            from: { strokeDashoffset: 620 },
+            to: { strokeDashoffset: 0 },
           },
           ".MuiCard-root": { animation: "ftFadeUp .55s cubic-bezier(.22,.8,.32,1) both" },
           ":focus-visible": {
@@ -1080,6 +1097,263 @@ function ReportsView({
   );
 }
 
+const authFeatures = [
+  {
+    icon: AutoAwesomeIcon,
+    title: "AI categorises every transaction",
+    text: "Imports and everyday spending are sorted carefully, with your approval.",
+  },
+  {
+    icon: CalendarMonthOutlinedIcon,
+    title: "Budgets follow your salary cycle",
+    text: "Month-end salary becomes next month’s plan, just like real life.",
+  },
+  {
+    icon: InsightsOutlinedIcon,
+    title: "Insights you can actually use",
+    text: "See cash flow, budgets, goals and spending patterns at a glance.",
+  },
+];
+
+function AuthBrandPanel() {
+  return (
+    <Box
+      component="section"
+      aria-label="About FinTrack AI"
+      sx={{
+        position: "relative",
+        overflow: "hidden",
+        isolation: "isolate",
+        flex: { xs: "0 0 auto", md: "0 0 55%" },
+        minHeight: { xs: "auto", md: "100dvh" },
+        display: "flex",
+        flexDirection: "column",
+        justifyContent: "space-between",
+        gap: { xs: 2.5, md: 3.5, lg: 5 },
+        px: { xs: 3, sm: 5, lg: 8 },
+        py: { xs: 3, sm: 4, md: 4, lg: 6 },
+        color: "#eef6f3",
+        background:
+          "radial-gradient(760px 460px at 88% -8%,rgba(212,167,44,.42),transparent 62%),radial-gradient(820px 560px at -12% 108%,rgba(14,165,164,.52),transparent 62%),radial-gradient(560px 420px at 52% 48%,rgba(11,143,110,.28),transparent 66%),linear-gradient(145deg,#04101d 0%,#0a2436 48%,#063f35 100%)",
+        "&::before": {
+          content: '""',
+          position: "absolute",
+          inset: "-18% -12% auto auto",
+          width: 520,
+          height: 520,
+          borderRadius: "50%",
+          background: "radial-gradient(circle,rgba(233,196,106,.34),transparent 68%)",
+          filter: "blur(18px)",
+          animation: "ftAurora 12s ease-in-out infinite",
+          zIndex: -1,
+        },
+        "&::after": {
+          content: '""',
+          position: "absolute",
+          inset: 0,
+          backgroundImage:
+            "linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px)",
+          backgroundSize: "54px 54px",
+          maskImage: "linear-gradient(160deg,black,transparent 78%)",
+          zIndex: -1,
+        },
+      }}
+    >
+      <Stack direction="row" spacing={1.5} alignItems="center" sx={{ position: "relative", zIndex: 2 }}>
+        <LogoMark size={52} />
+        <Box sx={{ minWidth: 0 }}>
+          <Typography
+            component="p"
+            sx={{ fontFamily: "Sora, Inter, sans-serif", fontSize: { xs: 25, md: 29 }, lineHeight: 1.05, fontWeight: 850, letterSpacing: "-.035em" }}
+          >
+            FinTrack{" "}
+            <Box component="span" sx={{ background: "linear-gradient(100deg,#6ee7c8,#e9c46a)", WebkitBackgroundClip: "text", backgroundClip: "text", color: "transparent" }}>
+              AI
+            </Box>
+          </Typography>
+          <Typography sx={{ color: "rgba(238,246,243,.72)", fontSize: 13, fontWeight: 650, letterSpacing: ".08em", textTransform: "uppercase" }}>
+            Personal finance, beautifully clear
+          </Typography>
+        </Box>
+        <Chip
+          label="AI powered"
+          size="small"
+          sx={{ ml: "auto", display: { xs: "none", sm: "inline-flex" }, color: "#102018", bgcolor: "#e9c46a", fontWeight: 850 }}
+        />
+      </Stack>
+
+      <Box sx={{ position: "relative", zIndex: 2, maxWidth: 680, animation: "ftFadeUp .7s cubic-bezier(.22,.8,.32,1) both" }}>
+        <Typography sx={{ color: "#6ee7c8", fontWeight: 850, letterSpacing: ".16em", textTransform: "uppercase", fontSize: 12, mb: 1.5 }}>
+          Your money, decoded
+        </Typography>
+        <Typography
+          component="h1"
+          sx={{
+            fontFamily: "Sora, Inter, sans-serif",
+            fontSize: { xs: 34, sm: 44, md: 48, lg: 60 },
+            lineHeight: { xs: 1.08, lg: 1.02 },
+            fontWeight: 850,
+            letterSpacing: "-.045em",
+            maxWidth: 650,
+          }}
+        >
+          Know where every rupee goes.
+        </Typography>
+        <Typography sx={{ mt: 2, color: "rgba(238,246,243,.78)", fontSize: { xs: 15, md: 17 }, lineHeight: 1.7, maxWidth: 590 }}>
+          Track spending, let AI categorise transactions, build budgets around your salary cycle, and turn statements into calm, useful insights.
+        </Typography>
+
+        <Stack spacing={1.4} sx={{ mt: { xs: 2.5, md: 4 }, display: { xs: "none", sm: "flex" } }}>
+          {authFeatures.map((feature) => {
+            const Icon = feature.icon;
+            return (
+              <Stack key={feature.title} direction="row" spacing={1.6} alignItems="flex-start">
+                <Box
+                  aria-hidden="true"
+                  sx={{
+                    width: 42,
+                    height: 42,
+                    flexShrink: 0,
+                    display: "grid",
+                    placeItems: "center",
+                    borderRadius: 3,
+                    color: "#0a2436",
+                    background: "linear-gradient(145deg,#6ee7c8,#e9c46a)",
+                    boxShadow: "0 12px 28px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.65)",
+                  }}
+                >
+                  <Icon sx={{ fontSize: 22 }} />
+                </Box>
+                <Box>
+                  <Typography sx={{ fontWeight: 800, lineHeight: 1.35 }}>{feature.title}</Typography>
+                  <Typography sx={{ color: "rgba(238,246,243,.68)", fontSize: 14, lineHeight: 1.55 }}>{feature.text}</Typography>
+                </Box>
+              </Stack>
+            );
+          })}
+        </Stack>
+      </Box>
+
+      <Box
+        aria-hidden="true"
+        sx={{
+          position: "relative",
+          zIndex: 2,
+          display: { xs: "none", md: "block" },
+          maxWidth: 680,
+          minHeight: 178,
+        }}
+      >
+        <Box
+          sx={{
+            position: "absolute",
+            right: { md: 8, lg: 52 },
+            top: -8,
+            width: 76,
+            height: 76,
+            borderRadius: "50%",
+            display: "grid",
+            placeItems: "center",
+            fontFamily: "Sora, Inter, sans-serif",
+            fontSize: 34,
+            fontWeight: 850,
+            color: "#4a3405",
+            background: "radial-gradient(circle at 32% 28%,#fff3bd,#e9c46a 48%,#b98a1f 100%)",
+            border: "3px solid rgba(255,243,189,.75)",
+            boxShadow: "0 24px 44px rgba(0,0,0,.36),inset 0 -8px 16px rgba(122,82,0,.28)",
+            animation: "ftFloat 6s ease-in-out infinite",
+          }}
+        >
+          ₹
+        </Box>
+        <Box
+          sx={{
+            position: "absolute",
+            right: { md: 104, lg: 150 },
+            bottom: 8,
+            width: 46,
+            height: 46,
+            borderRadius: "50%",
+            display: "grid",
+            placeItems: "center",
+            fontWeight: 850,
+            color: "#063f35",
+            background: "radial-gradient(circle at 32% 28%,#d9fff2,#6ee7c8 55%,#0b8f6e)",
+            boxShadow: "0 18px 34px rgba(0,0,0,.32)",
+            animation: "ftFloat 7s ease-in-out -2s infinite",
+          }}
+        >
+          ₹
+        </Box>
+
+        <Box
+          sx={{
+            width: "min(100%, 520px)",
+            p: 2.5,
+            borderRadius: 5,
+            color: "#eef6f3",
+            background: "linear-gradient(155deg,rgba(255,255,255,.15),rgba(255,255,255,.055))",
+            border: "1px solid rgba(255,255,255,.18)",
+            boxShadow: "0 30px 70px rgba(0,0,0,.36),inset 0 1px 0 rgba(255,255,255,.22)",
+            backdropFilter: "blur(18px)",
+            animation: "ftFloat 8s ease-in-out infinite",
+          }}
+        >
+          <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={2}>
+            <Box>
+              <Typography sx={{ color: "rgba(238,246,243,.66)", fontSize: 11, fontWeight: 800, letterSpacing: ".13em", textTransform: "uppercase" }}>
+                Sample preview · Monthly flow
+              </Typography>
+              <Typography sx={{ fontFamily: "Sora, Inter, sans-serif", fontSize: 30, fontWeight: 850, letterSpacing: "-.03em", mt: .4 }}>
+                ₹1,25,000
+              </Typography>
+            </Box>
+            <Chip label="+18.4%" size="small" sx={{ bgcolor: "rgba(110,231,200,.18)", color: "#6ee7c8", border: "1px solid rgba(110,231,200,.35)", fontWeight: 850 }} />
+          </Stack>
+          <Box component="svg" viewBox="0 0 480 112" sx={{ display: "block", width: "100%", height: 82, mt: .5 }} focusable="false">
+            <defs>
+              <linearGradient id="auth-chart-line" x1="0" x2="1">
+                <stop offset="0%" stopColor="#6ee7c8" />
+                <stop offset="58%" stopColor="#2fd3a3" />
+                <stop offset="100%" stopColor="#e9c46a" />
+              </linearGradient>
+              <linearGradient id="auth-chart-area" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#2fd3a3" stopOpacity=".34" />
+                <stop offset="100%" stopColor="#2fd3a3" stopOpacity="0" />
+              </linearGradient>
+            </defs>
+            {[24, 52, 80].map((y) => (
+              <line key={y} x1="0" x2="480" y1={y} y2={y} stroke="rgba(255,255,255,.09)" strokeDasharray="4 7" />
+            ))}
+            <path d="M0 92 C58 84 82 58 128 66 C174 74 196 42 246 48 C296 54 318 26 368 32 C414 37 440 14 480 8 L480 112 L0 112 Z" fill="url(#auth-chart-area)" />
+            <path
+              d="M0 92 C58 84 82 58 128 66 C174 74 196 42 246 48 C296 54 318 26 368 32 C414 37 440 14 480 8"
+              fill="none"
+              stroke="url(#auth-chart-line)"
+              strokeWidth="5"
+              strokeLinecap="round"
+              strokeDasharray="620"
+              style={{ animation: "ftChartDraw 2.2s ease-out both" }}
+            />
+            <circle cx="368" cy="32" r="7" fill="#e9c46a" stroke="#0a2436" strokeWidth="3" />
+            <circle cx="480" cy="8" r="7" fill="#6ee7c8" stroke="#0a2436" strokeWidth="3" />
+          </Box>
+          <Stack direction="row" spacing={2} alignItems="center">
+            <SavingsOutlinedIcon sx={{ color: "#e9c46a" }} />
+            <Box sx={{ flex: 1 }}>
+              <Stack direction="row" justifyContent="space-between">
+                <Typography sx={{ fontSize: 13, fontWeight: 750 }}>Budget on track</Typography>
+                <Typography sx={{ fontSize: 13, color: "#6ee7c8", fontWeight: 850 }}>72%</Typography>
+              </Stack>
+              <LinearProgress variant="determinate" value={72} sx={{ mt: .8, height: 8, bgcolor: "rgba(255,255,255,.13)" }} />
+            </Box>
+          </Stack>
+        </Box>
+      </Box>
+    </Box>
+  );
+}
+
 function App({
   mode,
   toggleMode,
@@ -1100,6 +1374,7 @@ function App({
   const [saveLoading, setSaveLoading] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState<string | null>(null);
   const [authMessage, setAuthMessage] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [records, setRecords] = useState<Entry[]>([]);
   const [page, setPage] = useState("Dashboard");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -1210,6 +1485,36 @@ function App({
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setAuthLoading(false);
+    }
+  };
+  const handleResetPassword = async () => {
+    if (!resetToken) return;
+    try {
+      setResetLoading(true);
+      setError("");
+      await request("/password/reset", "POST", {
+        token: resetToken,
+        password,
+      });
+      location.href = "/";
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setResetLoading(false);
+    }
+  };
+  const handleForgotPassword = async () => {
+    try {
+      setForgotLoading(true);
+      setError("");
+      await request("/password/forgot", "POST", { email });
+      setAuthMessage(
+        "If the account exists, a reset email will be sent when email is configured.",
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setForgotLoading(false);
     }
   };
   const filtered = records.filter((r) => r.date.slice(0, 7) === month);
@@ -1725,101 +2030,253 @@ function App({
   if (!user)
     return (
       <Box
+        component="main"
         sx={{
-          minHeight: "100vh",
-          display: "grid",
-          placeItems: "center",
-          px: 2,
-          background:
-            "radial-gradient(800px 480px at 85% -10%,rgba(212,167,44,.38),transparent 60%),radial-gradient(900px 560px at -10% 110%,rgba(14,165,164,.5),transparent 60%),linear-gradient(140deg,#06121f 0%,#0a2436 52%,#0b4f43 100%)",
-          py: 4,
+          minHeight: "100dvh",
+          display: "flex",
+          flexDirection: { xs: "column", md: "row" },
+          overflowX: "hidden",
+          bgcolor: "background.default",
         }}
       >
-        <Card sx={{ width: "100%", maxWidth: 430 }}>
-          <CardContent sx={{ p: { xs: 3, sm: 5 } }}>
-            <Stack spacing={2.5}>
-              <Stack direction="row" spacing={1.5} alignItems="center">
-<LogoMark size={52} />
-                <Box>
-                  <Typography variant="h5">FinTrack <Box component="span" sx={{ background: GRADIENT, WebkitBackgroundClip: "text", backgroundClip: "text", color: "transparent" }}>AI</Box></Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    Your money, organized.
-                  </Typography>
+        <AuthBrandPanel />
+        <Box
+          component="section"
+          aria-label={resetToken ? "Reset your password" : register ? "Create your FinTrack AI account" : "Sign in to FinTrack AI"}
+          sx={{
+            position: { xs: "relative", md: "sticky" },
+            top: { md: 0 },
+            alignSelf: { md: "flex-start" },
+            flex: { xs: 1, md: "0 0 45%" },
+            height: { md: "100dvh" },
+            minHeight: { xs: "auto", md: "100dvh" },
+            overflowY: { md: "auto" },
+            display: "grid",
+            placeItems: "center",
+            px: { xs: 2.5, sm: 5, lg: 7 },
+            py: { xs: 4, sm: 5, md: 6 },
+            overflow: "hidden",
+            background: (theme) =>
+              theme.palette.mode === "dark"
+                ? "radial-gradient(560px 380px at 100% 0%,rgba(212,167,44,.16),transparent 62%),radial-gradient(620px 460px at 0% 110%,rgba(14,165,164,.18),transparent 62%),linear-gradient(155deg,#071827,#06121f 58%,#07231f)"
+                : "radial-gradient(560px 380px at 100% 0%,rgba(212,167,44,.22),transparent 62%),radial-gradient(620px 460px at 0% 110%,rgba(14,165,164,.16),transparent 62%),linear-gradient(155deg,#fffaf0,#f4f1e9 55%,#e9f2ee)",
+          }}
+        >
+          <IconButton
+            aria-label={mode === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+            onClick={toggleMode}
+            sx={{
+              position: "absolute",
+              top: { xs: 14, md: 22 },
+              right: { xs: 14, md: 22 },
+              width: 46,
+              height: 46,
+              color: "text.primary",
+              bgcolor: (theme) => theme.palette.mode === "dark" ? "rgba(255,255,255,.07)" : "rgba(255,255,255,.72)",
+              border: "1px solid",
+              borderColor: "divider",
+              backdropFilter: "blur(12px)",
+              "&:hover": { bgcolor: "action.hover", transform: "translateY(-1px)" },
+            }}
+          >
+            {mode === "dark" ? <LightModeIcon /> : <DarkModeIcon />}
+          </IconButton>
+
+          <Box
+            component="form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (resetToken) void handleResetPassword();
+              else void login();
+            }}
+            sx={{
+              width: "100%",
+              maxWidth: 470,
+              p: { xs: 3, sm: 4.5 },
+              borderRadius: { xs: 4, sm: 6 },
+              bgcolor: (theme) => theme.palette.mode === "dark" ? "rgba(12,33,51,.82)" : "rgba(255,253,248,.88)",
+              border: "1px solid",
+              borderColor: "divider",
+              boxShadow: (theme) => theme.palette.mode === "dark" ? "0 34px 80px rgba(0,0,0,.44),inset 0 1px 0 rgba(255,255,255,.08)" : "0 34px 80px rgba(10,36,54,.16),inset 0 1px 0 rgba(255,255,255,.95)",
+              backdropFilter: "blur(18px)",
+              animation: "ftFadeUp .65s cubic-bezier(.22,.8,.32,1) both",
+            }}
+          >
+            <Stack spacing={2.4}>
+              <Box>
+                <Typography
+                  component="h2"
+                  sx={{ fontFamily: "Sora, Inter, sans-serif", fontSize: { xs: 29, sm: 34 }, lineHeight: 1.12, fontWeight: 850, letterSpacing: "-.035em" }}
+                >
+                  {resetToken ? "Set a new password" : register ? "Start your money story" : "Welcome back"}
+                </Typography>
+                <Typography color="text.secondary" sx={{ mt: 1, lineHeight: 1.65 }}>
+                  {resetToken
+                    ? "Choose a strong new password for your FinTrack AI account."
+                    : register
+                      ? "Create your account and let AI bring calm clarity to every transaction."
+                      : "Sign in to see your budgets, spending and AI insights in one place."}
+                </Typography>
+              </Box>
+
+              {!resetToken && (
+                <Box
+                  role="tablist"
+                  aria-label="Choose sign in or create account"
+                  sx={{
+                    display: "grid",
+                    gridTemplateColumns: "1fr 1fr",
+                    gap: .6,
+                    p: .6,
+                    borderRadius: 999,
+                    bgcolor: (theme) => theme.palette.mode === "dark" ? "rgba(255,255,255,.065)" : "rgba(10,36,54,.065)",
+                    border: "1px solid",
+                    borderColor: "divider",
+                  }}
+                >
+                  {[
+                    { label: "Sign in", active: !register, value: false },
+                    { label: "Create account", active: register, value: true },
+                  ].map((tab) => (
+                    <Button
+                      key={tab.label}
+                      type="button"
+                      role="tab"
+                      aria-selected={tab.active}
+                      onClick={() => setRegister(tab.value)}
+                      sx={{
+                        minHeight: 46,
+                        borderRadius: 999,
+                        color: tab.active ? "#fff" : "text.secondary",
+                        background: tab.active ? GRADIENT : "transparent",
+                        boxShadow: tab.active ? "0 10px 24px rgba(11,143,110,.32)" : "none",
+                        "&:hover": { background: tab.active ? GRADIENT_DARK : "action.hover" },
+                      }}
+                    >
+                      {tab.label}
+                    </Button>
+                  ))}
                 </Box>
-              </Stack>
-              {error && <Alert severity="error" onClose={() => setError("")}>{error}</Alert>}
-              {authMessage && <Alert severity="success" onClose={() => setAuthMessage("")}>{authMessage}</Alert>}
+              )}
+
+              {error && <Alert severity="error" role="alert" onClose={() => setError("")}>{error}</Alert>}
+              {authMessage && <Alert severity="success" role="status" onClose={() => setAuthMessage("")}>{authMessage}</Alert>}
+
+              {!resetToken && (
+                <TextField
+                  label="Email address"
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  size="medium"
+                  InputProps={{
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        <EmailOutlinedIcon color="action" />
+                      </InputAdornment>
+                    ),
+                  }}
+                  sx={{ "& .MuiOutlinedInput-root": { minHeight: 58, borderRadius: 4 } }}
+                />
+              )}
               <TextField
-                label="Email address"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-              <TextField
-                label="Password (12+ characters)"
-                type="password"
+                label={resetToken ? "New password (12+ characters)" : "Password (12+ characters)"}
+                type={showPassword ? "text" : "password"}
+                autoComplete={register || resetToken ? "new-password" : "current-password"}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                size="medium"
+                helperText="Use at least 12 characters."
+                InputProps={{
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <LockOutlinedIcon color="action" />
+                    </InputAdornment>
+                  ),
+                  endAdornment: (
+                    <InputAdornment position="end">
+                      <IconButton
+                        type="button"
+                        aria-label={showPassword ? "Hide password" : "Show password"}
+                        aria-pressed={showPassword}
+                        onClick={() => setShowPassword((value) => !value)}
+                        edge="end"
+                        sx={{ width: 44, height: 44 }}
+                      >
+                        {showPassword ? <VisibilityOffIcon /> : <VisibilityIcon />}
+                      </IconButton>
+                    </InputAdornment>
+                  ),
+                }}
+                sx={{ "& .MuiOutlinedInput-root": { minHeight: 58, borderRadius: 4 } }}
               />
-              {resetToken ? (
-                <Button
-                  onClick={async () => {
-                    try {
-                      setResetLoading(true);
-                      setError("");
-                      await request("/password/reset", "POST", {
-                        token: resetToken,
-                        password,
-                      });
-                      location.href = "/";
-                    } catch (e) {
-                      setError(e instanceof Error ? e.message : String(e));
-                    } finally {
-                      setResetLoading(false);
-                    }
-                  }}
-                  disabled={resetLoading || password.length < 12}
-                  startIcon={resetLoading ? <CircularProgress size={18} color="inherit" /> : undefined}
-                >
-                  {resetLoading ? "Resetting…" : "Reset password"}
-                </Button>
-              ) : (
-                <Button
-                  variant="text"
-                  onClick={async () => {
-                    try {
-                      setForgotLoading(true);
-                      setError("");
-                      await request("/password/forgot", "POST", { email });
-                      setAuthMessage(
-                        "If the account exists, a reset email will be sent when email is configured.",
-                      );
-                    } catch (e) {
-                      setError(e instanceof Error ? e.message : String(e));
-                    } finally {
-                      setForgotLoading(false);
-                    }
-                  }}
-                  disabled={forgotLoading || !email.trim()}
-                  startIcon={forgotLoading ? <CircularProgress size={16} color="inherit" /> : undefined}
-                >
-                  {forgotLoading ? "Sending…" : "Forgot password?"}
-                </Button>
+
+              {!resetToken && (
+                <Box sx={{ display: "flex", justifyContent: "flex-end", mt: -1 }}>
+                  <Button
+                    type="button"
+                    variant="text"
+                    onClick={() => void handleForgotPassword()}
+                    disabled={forgotLoading || !email.trim()}
+                    startIcon={forgotLoading ? <CircularProgress size={16} color="inherit" /> : undefined}
+                    sx={{ minHeight: 44, px: 1.5 }}
+                  >
+                    {forgotLoading ? "Sending…" : "Forgot password?"}
+                  </Button>
+                </Box>
               )}
+
               <Button
+                type="submit"
                 variant="contained"
                 size="large"
-                onClick={login}
-                disabled={authLoading || !email.trim() || password.length < 12}
-                startIcon={authLoading ? <CircularProgress size={19} color="inherit" /> : undefined}
+                disabled={
+                  resetToken
+                    ? resetLoading || password.length < 12
+                    : authLoading || !email.trim() || password.length < 12
+                }
+                startIcon={
+                  (resetToken ? resetLoading : authLoading)
+                    ? <CircularProgress size={19} color="inherit" />
+                    : undefined
+                }
+                endIcon={
+                  !(resetToken ? resetLoading : authLoading)
+                    ? <ArrowForwardIcon />
+                    : undefined
+                }
+                sx={{ minHeight: 56, borderRadius: 4, fontSize: 16 }}
               >
-                {authLoading ? "Please wait…" : register ? "Create account" : "Sign in"}
+                {resetToken
+                  ? resetLoading ? "Resetting…" : "Reset password"
+                  : authLoading ? "Please wait…" : register ? "Create account" : "Sign in"}
               </Button>
-              <Button onClick={() => setRegister(!register)}>
-                {register ? "Already registered? Sign in" : "Create an account"}
-              </Button>
+
+              {!resetToken && (
+                <Typography variant="body2" color="text.secondary" sx={{ textAlign: "center" }}>
+                  {register ? "Already registered? " : "New to FinTrack AI? "}
+                  <Button
+                    type="button"
+                    variant="text"
+                    onClick={() => setRegister(!register)}
+                    sx={{ minHeight: 44, px: .75, verticalAlign: "baseline", fontWeight: 850 }}
+                  >
+                    {register ? "Sign in" : "Create an account"}
+                  </Button>
+                </Typography>
+              )}
+
+              <Divider />
+              <Stack direction="row" spacing={1.2} alignItems="center" justifyContent="center">
+                <ShieldOutlinedIcon color="primary" sx={{ fontSize: 20 }} />
+                <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.5 }}>
+                  Private to your account. AI features ask for consent before analysing your data.
+                </Typography>
+              </Stack>
             </Stack>
-          </CardContent>
-        </Card>
+          </Box>
+        </Box>
       </Box>
     );
 
