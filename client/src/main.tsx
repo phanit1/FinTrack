@@ -2,9 +2,29 @@ import { Advanced } from "./Advanced";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import InfoIcon from "@mui/icons-material/Info";
+import AddIcon from "@mui/icons-material/Add";
+import DarkModeIcon from "@mui/icons-material/DarkMode";
+import LightModeIcon from "@mui/icons-material/LightMode";
+import SearchIcon from "@mui/icons-material/Search";
+import DownloadIcon from "@mui/icons-material/Download";
+import DashboardIcon from "@mui/icons-material/Dashboard";
+import ReceiptLongIcon from "@mui/icons-material/ReceiptLong";
+import AccountBalanceWalletIcon from "@mui/icons-material/AccountBalanceWallet";
+import AssessmentIcon from "@mui/icons-material/Assessment";
+import MenuIcon from "@mui/icons-material/Menu";
+import RepeatIcon from "@mui/icons-material/Repeat";
 import {
   Alert,
+  Autocomplete,
   Avatar,
+  BottomNavigation,
+  BottomNavigationAction,
+  Checkbox,
+  Fab,
+  FormControlLabel,
+  InputAdornment,
+  Skeleton,
+  Snackbar,
   Box,
   Button,
   Card,
@@ -18,8 +38,6 @@ import {
   DialogTitle,
   Divider,
   Drawer,
-  FormControl,
-  InputLabel,
   IconButton,
   LinearProgress,
   List,
@@ -29,7 +47,6 @@ import {
   Pagination,
   Paper,
   Select,
-  SelectChangeEvent,
   Stack,
   Collapse,
   Table,
@@ -43,6 +60,8 @@ import {
   createTheme,
 } from "@mui/material";
 import {
+  Area,
+  AreaChart,
   Bar,
   BarChart,
   Cell,
@@ -68,6 +87,8 @@ type Entry = {
   amount: string;
   date: string;
   method: string;
+  recurring?: boolean;
+  saved_amount?: string;
 };
 const kinds = [
   "income",
@@ -119,7 +140,14 @@ const empty = (kind = "expense"): Entry => ({
   amount: "",
   date: today(),
   method: "UPI",
+  recurring: false,
+  saved_amount: "0",
 });
+const kindLabel = (kind: string) =>
+  kind.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+const formatDate = (value: string) =>
+  dayjs(value).isValid() ? dayjs(value).format("DD MMM YYYY") : value;
+const csvCell = (value: unknown) => `"${String(value ?? "").replace(/"/g, '""')}"`;
 const money = (n: number) =>
   new Intl.NumberFormat("en-IN", {
     style: "currency",
@@ -145,14 +173,23 @@ async function api(path: string, method = "GET", body?: unknown) {
   return data;
 }
 
-const theme = createTheme({
+const makeTheme = (mode: "light" | "dark") =>
+  createTheme({
   palette: {
+    mode,
     primary: { main: "#176b60", dark: "#0d4b43", contrastText: "#fff" },
     secondary: { main: "#e98a62" },
     success: { main: "#2f9d72" },
     info: { main: "#3e9dc4" },
-    background: { default: "#f5f8f7", paper: "#fff" },
-    text: { primary: "#17312e", secondary: "#60736f" },
+    background:
+      mode === "dark"
+        ? { default: "#0e1a18", paper: "#162622" }
+        : { default: "#f5f8f7", paper: "#fff" },
+    text:
+      mode === "dark"
+        ? { primary: "#e8f2ef", secondary: "#a7bfb8" }
+        : { primary: "#17312e", secondary: "#60736f" },
+    divider: mode === "dark" ? "rgba(255,255,255,.12)" : "rgba(23,49,46,.12)",
   },
   shape: { borderRadius: 16 },
   typography: {
@@ -185,7 +222,7 @@ const theme = createTheme({
     MuiCard: {
       styleOverrides: {
         root: {
-          border: "1px solid #e2ece9",
+          border: mode === "dark" ? "1px solid rgba(255,255,255,.1)" : "1px solid #e2ece9",
           borderRadius: 20,
           boxShadow: "0 12px 34px rgba(23,49,46,.07)",
         },
@@ -203,7 +240,9 @@ const theme = createTheme({
       styleOverrides: {
         body: {
           background:
-            "radial-gradient(circle at 90% 0%, rgba(62,157,196,.10), transparent 28rem), linear-gradient(135deg,#f5f8f7 0%,#eef7f3 100%)",
+            mode === "dark"
+              ? "radial-gradient(circle at 90% 0%, rgba(62,157,196,.14), transparent 28rem), linear-gradient(135deg,#0e1a18 0%,#122420 100%)"
+              : "radial-gradient(circle at 90% 0%, rgba(62,157,196,.10), transparent 28rem), linear-gradient(135deg,#f5f8f7 0%,#eef7f3 100%)",
         },
         "*": {
           scrollbarWidth: "thin",
@@ -229,7 +268,7 @@ const theme = createTheme({
       },
     },
   },
-});
+  });
 
 const pages: Record<string, string[]> = {
   Transactions: [
@@ -426,16 +465,23 @@ function StatCard({
   label,
   value,
   warm = false,
+  hint,
 }: {
   label: string;
   value: number;
   warm?: boolean;
+  hint?: string;
 }) {
   return (
     <Card
       sx={{
         height: "100%",
-        background: warm ? "linear-gradient(135deg,#fff7f2,#fff)" : undefined,
+        background: warm
+          ? (theme) =>
+              theme.palette.mode === "dark"
+                ? "linear-gradient(135deg,rgba(233,138,98,.18),rgba(255,255,255,.02))"
+                : "linear-gradient(135deg,#fff7f2,#fff)"
+          : undefined,
       }}
     >
       <CardContent>
@@ -444,10 +490,15 @@ function StatCard({
         </Typography>
         <Typography
           variant="h5"
-          color={warm ? "secondary.main" : "text.primary"}
+          color={value < 0 ? "error.main" : warm ? "secondary.main" : "text.primary"}
         >
           {money(value)}
         </Typography>
+        {hint && (
+          <Typography variant="caption" color="text.secondary">
+            {hint}
+          </Typography>
+        )}
       </CardContent>
     </Card>
   );
@@ -506,9 +557,9 @@ function ReportsView({
 
       <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))", gap: 2 }}>
         {[
-          ["Total spending", spending, "#fff2ed"],
-          ["Card repayments", repayments, "#eef5ff"],
-          ["Budget remaining", remaining, remaining < 0 ? "#fff0f0" : "#edf8f2"],
+          ["Total spending", spending, "rgba(233,138,98,.14)"],
+          ["Card repayments", repayments, "rgba(62,157,196,.14)"],
+          ["Budget remaining", remaining, remaining < 0 ? "rgba(211,47,47,.14)" : "rgba(47,157,114,.14)"],
         ].map(([label, value, background]) => (
           <Card key={String(label)} sx={{ background, border: "none", boxShadow: "0 14px 30px rgba(23,49,46,.08)" }}>
             <CardContent>
@@ -579,8 +630,8 @@ function ReportsView({
               const hasBudget = row.limit > 0;
               const over = row.limit > 0 && row.spent > row.limit;
               return (
-                <Stack key={row.category} direction="row" alignItems="center" spacing={1.5} sx={{ p: 1.25, borderRadius: 2.5, bgcolor: over ? "#fff5f3" : "#f6faf9" }}>
-                  <Box sx={{ width: 30, height: 30, display: "grid", placeItems: "center", borderRadius: "50%", bgcolor: over ? "#f3b4a5" : "#cce8df", color: "primary.dark", fontWeight: 800 }}>{index + 1}</Box>
+                <Stack key={row.category} direction="row" alignItems="center" spacing={1.5} sx={{ p: 1.25, borderRadius: 2.5, bgcolor: over ? "rgba(211,47,47,.1)" : "action.hover" }}>
+                  <Box sx={{ width: 30, height: 30, display: "grid", placeItems: "center", borderRadius: "50%", bgcolor: over ? "rgba(211,47,47,.25)" : "rgba(47,157,114,.25)", color: "primary.dark", fontWeight: 800 }}>{index + 1}</Box>
                   <Box sx={{ flex: 1, minWidth: 0 }}>
                     <Stack direction="row" alignItems="center" spacing={1}>
                       <Typography fontWeight={750} noWrap>{row.category}</Typography>
@@ -603,7 +654,13 @@ function ReportsView({
   );
 }
 
-function App() {
+function App({
+  mode,
+  toggleMode,
+}: {
+  mode: "light" | "dark";
+  toggleMode: () => void;
+}) {
   const [user, setUser] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -624,6 +681,13 @@ function App() {
   const [tourStep, setTourStep] = useState(0);
   const [month, setMonth] = useState(today().slice(0, 7));
   const [recordPage, setRecordPage] = useState(1);
+  const [snackbar, setSnackbar] = useState("");
+  const [recordsLoading, setRecordsLoading] = useState(false);
+  const [search, setSearch] = useState("");
+  const [filterCategory, setFilterCategory] = useState("All");
+  const [filterKind, setFilterKind] = useState("All");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [edit, setEdit] = useState<Entry | null>(null);
   const resetToken = new URLSearchParams(location.search).get("reset");
   const request = async (path: string, method = "GET", body?: unknown) => {
@@ -636,9 +700,12 @@ function App() {
   };
   const load = async () => {
     try {
+      setRecordsLoading(true);
       setRecords(await request("/records"));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRecordsLoading(false);
     }
   };
   useEffect(() => {
@@ -680,7 +747,22 @@ function App() {
     }
   };
   const filtered = records.filter((r) => r.date.slice(0, 7) === month);
-  const recordItems = filtered.filter((r) => pages[page]?.includes(r.kind));
+  const pageRecords = (page === "Savings goals" ? records : filtered).filter((r) =>
+    pages[page]?.includes(r.kind),
+  );
+  const recordItems = pageRecords.filter((r) => {
+    const q = search.trim().toLowerCase();
+    return (
+      (!q ||
+        r.label.toLowerCase().includes(q) ||
+        r.category.toLowerCase().includes(q) ||
+        r.method.toLowerCase().includes(q)) &&
+      (filterCategory === "All" || r.category === filterCategory) &&
+      (filterKind === "All" || r.kind === filterKind) &&
+      (!dateFrom || r.date >= dateFrom) &&
+      (!dateTo || r.date <= dateTo)
+    );
+  });
   const recordPageSize = 10;
   const visibleRecords = recordItems.slice(
     (recordPage - 1) * recordPageSize,
@@ -710,7 +792,15 @@ function App() {
     total("income") - salaryForMonth(month) + salaryForMonth(previousMonth);
   useEffect(() => {
     setRecordPage(1);
+    setSearch("");
+    setFilterCategory("All");
+    setFilterKind("All");
+    setDateFrom("");
+    setDateTo("");
   }, [page, month]);
+  useEffect(() => {
+    setRecordPage(1);
+  }, [search, filterCategory, filterKind, dateFrom, dateTo]);
   const chart = [...new Set(filtered.map((r) => r.category))]
     .map((category) => ({
       category,
@@ -722,6 +812,58 @@ function App() {
         .reduce((s, r) => s + Number(r.amount), 0),
     }))
     .filter((r) => r.limit || r.spent);
+  const allCategories = [
+    ...new Set([...categories, ...records.map((r) => r.category)]),
+  ].sort();
+  const trend = Array.from({ length: 6 }, (_, i) => {
+    const m = dayjs(`${month}-01`).subtract(5 - i, "month");
+    const key = m.format("YYYY-MM");
+    const rows = records.filter((r) => r.date.slice(0, 7) === key);
+    const sumKind = (kind: string) =>
+      rows.filter((r) => r.kind === kind).reduce((sum, r) => sum + Number(r.amount), 0);
+    return {
+      month: m.format("MMM"),
+      Income: sumKind("income"),
+      Spending: Math.max(0, sumKind("expense") - sumKind("refund")),
+    };
+  });
+  const goals = records.filter((r) => r.kind === "goal");
+  const recurring = records
+    .filter((r) => r.recurring)
+    .map((r) => {
+      let next = dayjs(r.date);
+      while (next.isBefore(dayjs(), "day")) next = next.add(1, "month");
+      return { ...r, nextDate: next.format("YYYY-MM-DD") };
+    })
+    .sort((a, b) => a.nextDate.localeCompare(b.nextDate))
+    .slice(0, 6);
+  const budgetAlerts = chart
+    .filter((row) => row.limit > 0 && row.spent / row.limit >= 0.8)
+    .sort((a, b) => b.spent / b.limit - a.spent / a.limit);
+  const exportCsv = () => {
+    const rows = [
+      ["Date", "Type", "Description", "Category", "Amount (INR)", "Method", "Recurring"],
+      ...recordItems.map((r) => [
+        r.date,
+        kindLabel(r.kind),
+        r.label,
+        r.category,
+        r.amount,
+        r.method,
+        r.recurring ? "Yes" : "No",
+      ]),
+    ];
+    const blob = new Blob([rows.map((row) => row.map(csvCell).join(",")).join("\n")], {
+      type: "text/csv;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `fintrack-${page.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${month}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+    setSnackbar(`Exported ${recordItems.length} records as CSV`);
+  };
   const save = async () => {
     if (!edit) return;
     try {
@@ -734,6 +876,7 @@ function App() {
       );
       setEdit(null);
       setError("");
+      setSnackbar(edit.id ? "Record updated" : "Record added");
       load();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -760,7 +903,7 @@ function App() {
           display: "grid",
           placeItems: "center",
           px: 2,
-          background: "linear-gradient(135deg,#e7f2ef,#fdfaf7)",
+          background: mode === "dark" ? "linear-gradient(135deg,#0e1a18,#162622)" : "linear-gradient(135deg,#e7f2ef,#fdfaf7)",
         }}
       >
         <Card sx={{ width: "100%", maxWidth: 430 }}>
@@ -963,9 +1106,14 @@ function App() {
           </Avatar>
           <Typography fontWeight={800}>FinTrack AI</Typography>
         </Stack>
+        <Stack direction="row" alignItems="center">
+          <IconButton aria-label="Toggle dark mode" onClick={toggleMode} sx={{ color: "white" }}>
+            {mode === "dark" ? <LightModeIcon /> : <DarkModeIcon />}
+          </IconButton>
         <IconButton aria-label="Open navigation" onClick={() => setMobileMenuOpen(true)} sx={{ color: "white" }}>
           <Typography component="span" sx={{ fontSize: 26, lineHeight: 1 }}>☰</Typography>
         </IconButton>
+        </Stack>
       </Box>
       <Drawer
         anchor="left"
@@ -1018,7 +1166,7 @@ function App() {
           minWidth: 0,
           minHeight: 0,
           height: "100%",
-          p: { xs: 2, md: 4 },
+          p: { xs: 2, md: 4 }, pb: { xs: 11, md: 4 },
           maxWidth: 1600,
           mx: "auto",
           width: "100%",
@@ -1077,6 +1225,31 @@ function App() {
                 },
               }}
             />
+            <Button
+              variant="contained"
+              startIcon={<AddIcon />}
+              onClick={() => setEdit({ ...empty("expense"), date: today() })}
+              sx={{ display: { xs: "none", sm: "inline-flex" }, flexShrink: 0 }}
+            >
+              Quick add
+            </Button>
+            <IconButton
+              aria-label="Toggle dark mode"
+              title={mode === "dark" ? "Light mode" : "Dark mode"}
+              onClick={toggleMode}
+              sx={{
+                display: { xs: "none", md: "inline-flex" },
+                flexShrink: 0,
+                width: 40,
+                height: 40,
+                color: "primary.main",
+                bgcolor: "background.paper",
+                border: "1px solid",
+                borderColor: "divider",
+              }}
+            >
+              {mode === "dark" ? <LightModeIcon sx={{ fontSize: 21 }} /> : <DarkModeIcon sx={{ fontSize: 21 }} />}
+            </IconButton>
             <IconButton
               aria-label="Open app tour"
               title="App tour"
@@ -1123,7 +1296,10 @@ function App() {
               sx={{
                 overflow: "hidden",
                 color: "white",
-                background: "linear-gradient(120deg,#fff7f2 0%,#f1fbf7 46%,#e8f4fb 100%)",
+                background:
+                  mode === "dark"
+                    ? "linear-gradient(120deg,rgba(233,138,98,.16) 0%,rgba(23,107,96,.28) 46%,rgba(62,157,196,.2) 100%)"
+                    : "linear-gradient(120deg,#fff7f2 0%,#f1fbf7 46%,#e8f4fb 100%)",
                 border: "1px solid rgba(23,107,96,.12)",
                 position: "relative",
               }}
@@ -1132,14 +1308,14 @@ function App() {
                 <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" alignItems={{ sm: "center" }} spacing={2}>
                   <Box>
                     <Chip label="LIVE MONEY PULSE" size="small" color="secondary" sx={{ mb: 1.25, fontWeight: 800 }} />
-                    <Typography variant="h4" color="primary.dark">A calmer view of your money.</Typography>
+                    <Typography variant="h4" color={mode === "dark" ? "text.primary" : "primary.dark"}>A calmer view of your money.</Typography>
                     <Typography color="text.secondary" sx={{ mt: 0.75 }}>
                       Your {dayjs(`${month}-01`).format("MMMM")} snapshot, built from {filtered.length} recorded transactions.
                     </Typography>
                   </Box>
                   <Box sx={{ textAlign: { sm: "right" } }}>
                     <Typography variant="body2" color="text.secondary">Net cash flow</Typography>
-                    <Typography variant="h4" color="primary.dark">
+                    <Typography variant="h4" color={mode === "dark" ? "text.primary" : "primary.dark"}>
                       {money(allocatedIncome + total("borrowing") + total("transfer_in") + total("credit_review") - spending - repayments - total("transfer_out"))}
                     </Typography>
                     <Typography variant="body2" color="text.secondary">Change the month above to explore</Typography>
@@ -1176,8 +1352,109 @@ function App() {
                   label={String(label)}
                   value={Number(value)}
                   warm={index === 2 || index === 3}
+                  hint={
+                    label === "Direct spending" && budget > 0
+                      ? `${Math.round((spending / budget) * 100)}% of ${money(budget)} budget used`
+                      : label === "Budget remaining" && budget > 0
+                        ? spending > budget
+                          ? "Over budget this month"
+                          : "Left to spend this month"
+                        : undefined
+                  }
                 />
               ))}
+            </Box>
+            {budgetAlerts.length > 0 && (
+              <Alert severity={budgetAlerts.some((row) => row.spent > row.limit) ? "error" : "warning"}>
+                <strong>Budget watch:</strong>{" "}
+                {budgetAlerts
+                  .map(
+                    (row) =>
+                      `${row.category} is at ${Math.round((row.spent / row.limit) * 100)}% (${money(row.spent)} of ${money(row.limit)})`,
+                  )
+                  .join(" · ")}
+              </Alert>
+            )}
+            <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", lg: "1.5fr 1fr" }, gap: 2 }}>
+              <Card>
+                <CardContent>
+                  <Typography variant="h6">Income vs spending</Typography>
+                  <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                    Last 6 months, up to {dayjs(`${month}-01`).format("MMMM YYYY")}
+                  </Typography>
+                  <ResponsiveContainer width="100%" height={240}>
+                    <AreaChart data={trend}>
+                      <CartesianGrid strokeDasharray="4 4" vertical={false} stroke="rgba(128,128,128,.25)" />
+                      <XAxis dataKey="month" axisLine={false} tickLine={false} />
+                      <YAxis axisLine={false} tickLine={false} tickFormatter={(value) => `₹${Number(value) / 1000}k`} width={52} />
+                      <ChartTooltip formatter={(value) => money(Number(value))} />
+                      <Legend />
+                      <Area type="monotone" dataKey="Income" stroke="#2f9d72" fill="rgba(47,157,114,.25)" strokeWidth={2} />
+                      <Area type="monotone" dataKey="Spending" stroke="#e98a62" fill="rgba(233,138,98,.25)" strokeWidth={2} />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </CardContent>
+              </Card>
+              <Stack spacing={2}>
+                <Card>
+                  <CardContent>
+                    <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
+                      <Typography variant="h6">Savings goals</Typography>
+                      <Button size="small" onClick={() => setPage("Savings goals")}>View all</Button>
+                    </Stack>
+                    {goals.length ? (
+                      goals.slice(0, 3).map((goal) => {
+                        const target = Number(goal.amount);
+                        const saved = Number(goal.saved_amount || 0);
+                        const pct = target > 0 ? Math.min(100, (saved / target) * 100) : 0;
+                        return (
+                          <Box key={goal.id} sx={{ mb: 1.75 }}>
+                            <Stack direction="row" justifyContent="space-between" spacing={1}>
+                              <Typography variant="body2" fontWeight={700} noWrap>{goal.label}</Typography>
+                              <Typography variant="body2" color="text.secondary">
+                                {money(saved)} / {money(target)}
+                              </Typography>
+                            </Stack>
+                            <LinearProgress variant="determinate" value={pct} color={pct >= 100 ? "success" : "primary"} sx={{ mt: 0.6, height: 7, borderRadius: 5 }} />
+                            <Typography variant="caption" color="text.secondary">
+                              {pct >= 100 ? "Goal reached 🎉" : `${Math.round(pct)}% saved · ${money(Math.max(0, target - saved))} to go`}
+                            </Typography>
+                          </Box>
+                        );
+                      })
+                    ) : (
+                      <Typography variant="body2" color="text.secondary">
+                        No goals yet. Add one to start tracking progress towards a target.
+                      </Typography>
+                    )}
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardContent>
+                    <Typography variant="h6" sx={{ mb: 1 }}>Upcoming recurring</Typography>
+                    {recurring.length ? (
+                      recurring.map((item) => (
+                        <Stack key={item.id} direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{ py: 0.6 }}>
+                          <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
+                            <RepeatIcon fontSize="small" color="primary" />
+                            <Box sx={{ minWidth: 0 }}>
+                              <Typography variant="body2" fontWeight={700} noWrap>{item.label}</Typography>
+                              <Typography variant="caption" color="text.secondary">
+                                Next: {formatDate(item.nextDate)}
+                              </Typography>
+                            </Box>
+                          </Stack>
+                          <Typography variant="body2" fontWeight={800}>{money(Number(item.amount))}</Typography>
+                        </Stack>
+                      ))
+                    ) : (
+                      <Typography variant="body2" color="text.secondary">
+                        Tick “Recurring monthly” when adding rent, subscriptions or EMIs and they will show up here.
+                      </Typography>
+                    )}
+                  </CardContent>
+                </Card>
+              </Stack>
             </Box>
             <Card sx={{ overflow: "hidden" }}>
               <CardContent sx={{ p: { xs: 2, md: 3 } }}>
@@ -1286,18 +1563,97 @@ function App() {
                 <Box>
                   <Typography variant="h6">{page} records</Typography>
                   <Typography variant="body2" color="text.secondary">
-                    {recordItems.length} records in {month}
+                    {recordItems.length} of {pageRecords.length} records
+                    {page === "Savings goals" ? " (all time)" : ` in ${dayjs(`${month}-01`).format("MMMM YYYY")}`}
                   </Typography>
                 </Box>
-                <Button
-                  variant="contained"
-                  onClick={() =>
-                    setEdit({ ...empty(pages[page][0]), date: month + "-01" })
-                  }
-                >
-                  Add record
-                </Button>
+                <Stack direction="row" spacing={1}>
+                  <Button
+                    variant="outlined"
+                    startIcon={<DownloadIcon />}
+                    onClick={exportCsv}
+                    disabled={!recordItems.length}
+                  >
+                    Export CSV
+                  </Button>
+                  <Button
+                    variant="contained"
+                    startIcon={<AddIcon />}
+                    onClick={() =>
+                      setEdit({
+                        ...empty(pages[page][0]),
+                        date: page === "Savings goals" ? today() : month + "-01",
+                      })
+                    }
+                  >
+                    Add record
+                  </Button>
+                </Stack>
               </Stack>
+              <Stack
+                direction={{ xs: "column", md: "row" }}
+                spacing={1.5}
+                sx={{ mb: 2 }}
+                aria-label="Search and filter records"
+              >
+                <TextField
+                  label="Search description, category or method"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  InputProps={{
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        <SearchIcon fontSize="small" />
+                      </InputAdornment>
+                    ),
+                  }}
+                  sx={{ flex: 2 }}
+                />
+                <TextField
+                  select
+                  label="Category"
+                  value={filterCategory}
+                  onChange={(e) => setFilterCategory(e.target.value)}
+                  sx={{ flex: 1 }}
+                >
+                  {["All", ...new Set(pageRecords.map((r) => r.category))].map((category) => (
+                    <MenuItem key={category} value={category}>{category}</MenuItem>
+                  ))}
+                </TextField>
+                <TextField
+                  select
+                  label="Type"
+                  value={filterKind}
+                  onChange={(e) => setFilterKind(e.target.value)}
+                  sx={{ flex: 1 }}
+                >
+                  {["All", ...(pages[page] || [])].map((kind) => (
+                    <MenuItem key={kind} value={kind}>{kind === "All" ? "All" : kindLabel(kind)}</MenuItem>
+                  ))}
+                </TextField>
+                <TextField label="From" type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ flex: 1 }} />
+                <TextField label="To" type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ flex: 1 }} />
+                {(search || filterCategory !== "All" || filterKind !== "All" || dateFrom || dateTo) && (
+                  <Button
+                    onClick={() => {
+                      setSearch("");
+                      setFilterCategory("All");
+                      setFilterKind("All");
+                      setDateFrom("");
+                      setDateTo("");
+                    }}
+                  >
+                    Clear
+                  </Button>
+                )}
+              </Stack>
+              {recordsLoading && (
+                <Stack spacing={1} sx={{ mb: 2 }} aria-label="Loading records">
+                  <Skeleton variant="rounded" height={36} />
+                  <Skeleton variant="rounded" height={36} />
+                  <Skeleton variant="rounded" height={36} />
+                </Stack>
+              )}
               <Box sx={{ overflowX: "auto" }}>
                 <Table size="small">
                   <TableHead>
@@ -1321,22 +1677,49 @@ function App() {
                     {visibleRecords.length === 0 ? (
                       <TableRow>
                         <TableCell colSpan={7}>
-                          <Alert severity="warning">
-                            No records found for this section and month. Add a record or choose another month.
-                          </Alert>
+                          <Stack spacing={1} alignItems="center" sx={{ py: 4, textAlign: "center" }}>
+                            <Typography variant="h6">Nothing here yet</Typography>
+                            <Typography color="text.secondary">
+                              {pageRecords.length
+                                ? "No records match your search or filters. Try clearing them."
+                                : "Add your first record for this section, or import a statement from Tools."}
+                            </Typography>
+                            <Button
+                              variant="contained"
+                              startIcon={<AddIcon />}
+                              onClick={() => setEdit({ ...empty(pages[page][0]), date: today() })}
+                            >
+                              Add record
+                            </Button>
+                          </Stack>
                         </TableCell>
                       </TableRow>
                     ) : visibleRecords.map((record) => (
                       <TableRow key={record.id} hover>
-                        <TableCell>{record.date}</TableCell>
+                        <TableCell sx={{ whiteSpace: "nowrap" }}>{formatDate(record.date)}</TableCell>
                         <TableCell>
-                          <Chip
-                            label={record.kind}
-                            size="small"
-                            variant="outlined"
-                          />
+                          <Stack direction="row" spacing={0.5} alignItems="center">
+                            <Chip label={kindLabel(record.kind)} size="small" variant="outlined" />
+                            {record.recurring && (
+                              <Chip icon={<RepeatIcon />} label="Monthly" size="small" color="primary" variant="outlined" />
+                            )}
+                          </Stack>
                         </TableCell>
-                        <TableCell>{record.label}</TableCell>
+                        <TableCell>
+                          {record.label}
+                          {record.kind === "goal" && (
+                            <Box sx={{ mt: 0.75, minWidth: 140 }}>
+                              <LinearProgress
+                                variant="determinate"
+                                value={Math.min(100, (Number(record.saved_amount || 0) / Math.max(1, Number(record.amount))) * 100)}
+                                sx={{ height: 6, borderRadius: 5 }}
+                              />
+                              <Typography variant="caption" color="text.secondary">
+                                {money(Number(record.saved_amount || 0))} saved of {money(Number(record.amount))}
+                              </Typography>
+                            </Box>
+                          )}
+                        </TableCell>
                         <TableCell>{record.category}</TableCell>
                         <TableCell sx={{ fontWeight: 700 }}>
                           {money(Number(record.amount))}
@@ -1364,6 +1747,7 @@ function App() {
                                       "DELETE",
                                     );
                                     await load();
+                                    setSnackbar("Record deleted");
                                   } catch (e) {
                                     setError(e instanceof Error ? e.message : String(e));
                                   } finally {
@@ -1392,6 +1776,55 @@ function App() {
           </Card>
         )}
       </Box>
+      <Fab
+        color="primary"
+        aria-label="Quick add expense"
+        title="Quick add expense"
+        onClick={() => setEdit({ ...empty("expense"), date: today() })}
+        sx={{
+          position: "fixed",
+          right: { xs: 16, md: 28 },
+          bottom: { xs: 84, md: 28 },
+          zIndex: 1200,
+        }}
+      >
+        <AddIcon />
+      </Fab>
+      <Paper
+        elevation={8}
+        sx={{
+          display: { xs: "block", md: "none" },
+          position: "fixed",
+          left: 0,
+          right: 0,
+          bottom: 0,
+          zIndex: 1100,
+          borderRadius: "18px 18px 0 0",
+        }}
+      >
+        <BottomNavigation
+          showLabels
+          value={["Dashboard", "Transactions", "Budgets", "Reports"].includes(page) ? page : "More"}
+          onChange={(_, value) => {
+            if (value === "More") setMobileMenuOpen(true);
+            else setPage(value);
+          }}
+        >
+          <BottomNavigationAction label="Home" value="Dashboard" icon={<DashboardIcon />} />
+          <BottomNavigationAction label="Activity" value="Transactions" icon={<ReceiptLongIcon />} />
+          <BottomNavigationAction label="Budgets" value="Budgets" icon={<AccountBalanceWalletIcon />} />
+          <BottomNavigationAction label="Reports" value="Reports" icon={<AssessmentIcon />} />
+          <BottomNavigationAction label="More" value="More" icon={<MenuIcon />} />
+        </BottomNavigation>
+      </Paper>
+      <Snackbar
+        open={!!snackbar}
+        autoHideDuration={3500}
+        onClose={() => setSnackbar("")}
+        message={snackbar}
+        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+        sx={{ bottom: { xs: 76, md: 24 } }}
+      />
       <Dialog
         open={!!edit}
         onClose={() => setEdit(null)}
@@ -1410,7 +1843,7 @@ function App() {
               >
                 {kinds.map((kind) => (
                   <MenuItem key={kind} value={kind}>
-                    {kind}
+                    {kindLabel(kind)}
                   </MenuItem>
                 ))}
               </TextField>
@@ -1419,28 +1852,43 @@ function App() {
                 value={edit.label}
                 onChange={(e) => setEdit({ ...edit, label: e.target.value })}
               />
-              <FormControl fullWidth size="small">
-                <InputLabel>Category</InputLabel>
-                <Select
-                  label="Category"
-                  value={edit.category}
-                  onChange={(e: SelectChangeEvent) =>
-                    setEdit({ ...edit, category: e.target.value })
-                  }
-                >
-                  {categories.map((category) => (
-                    <MenuItem key={category} value={category}>
-                      {category}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
+              <Autocomplete
+                freeSolo
+                options={allCategories}
+                value={edit.category}
+                onChange={(_, value) => setEdit({ ...edit, category: value || "" })}
+                onInputChange={(_, value) => setEdit({ ...edit, category: value })}
+                renderInput={(params) => (
+                  <TextField
+                    {...params}
+                    label="Category (pick or type your own)"
+                    helperText="Custom categories are saved with the record and appear here next time."
+                  />
+                )}
+              />
               <TextField
-                label="Amount (INR)"
+                label={edit.kind === "goal" ? "Target amount" : "Amount"}
                 type="number"
                 value={edit.amount}
                 onChange={(e) => setEdit({ ...edit, amount: e.target.value })}
+                InputProps={{
+                  startAdornment: <InputAdornment position="start">₹</InputAdornment>,
+                }}
+                inputProps={{ min: 0, step: "0.01", inputMode: "decimal" }}
               />
+              {edit.kind === "goal" && (
+                <TextField
+                  label="Saved so far"
+                  type="number"
+                  value={edit.saved_amount || "0"}
+                  onChange={(e) => setEdit({ ...edit, saved_amount: e.target.value })}
+                  InputProps={{
+                    startAdornment: <InputAdornment position="start">₹</InputAdornment>,
+                  }}
+                  inputProps={{ min: 0, step: "0.01", inputMode: "decimal" }}
+                  helperText="Update this as you save; progress shows on the dashboard."
+                />
+              )}
               <TextField
                 label="Date"
                 type="date"
@@ -1459,6 +1907,15 @@ function App() {
                   </MenuItem>
                 ))}
               </TextField>
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    checked={!!edit.recurring}
+                    onChange={(e) => setEdit({ ...edit, recurring: e.target.checked })}
+                  />
+                }
+                label="Recurring monthly (rent, subscription, EMI…)"
+              />
             </Stack>
           </DialogContent>
         )}
@@ -1467,7 +1924,12 @@ function App() {
           <Button
             variant="contained"
             onClick={save}
-            disabled={saveLoading}
+            disabled={
+              saveLoading ||
+              !edit?.label.trim() ||
+              !edit?.category.trim() ||
+              !(Number(edit?.amount) > 0)
+            }
             startIcon={saveLoading ? <CircularProgress size={18} color="inherit" /> : undefined}
           >
             {saveLoading ? "Saving…" : "Save record"}
@@ -1527,11 +1989,24 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(
-  <LocalizationProvider dateAdapter={AdapterDayjs}>
-    <ThemeProvider theme={theme}>
-      <CssBaseline />
-      <App />
-    </ThemeProvider>
-  </LocalizationProvider>,
-);
+function Root() {
+  const [mode, setMode] = useState<"light" | "dark">(() =>
+    localStorage.getItem("fintrack-theme") === "dark" ? "dark" : "light",
+  );
+  const toggleMode = () =>
+    setMode((current) => {
+      const next = current === "dark" ? "light" : "dark";
+      localStorage.setItem("fintrack-theme", next);
+      return next;
+    });
+  return (
+    <LocalizationProvider dateAdapter={AdapterDayjs}>
+      <ThemeProvider theme={makeTheme(mode)}>
+        <CssBaseline />
+        <App mode={mode} toggleMode={toggleMode} />
+      </ThemeProvider>
+    </LocalizationProvider>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(<Root />);

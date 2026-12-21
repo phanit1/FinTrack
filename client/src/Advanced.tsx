@@ -101,8 +101,8 @@ function AssistantResponse({ text }: { text: string }) {
       variant="outlined"
       sx={{
         p: { xs: 2, sm: 3 },
-        bgcolor: "#fbfefd",
-        borderColor: "#cfe5df",
+        bgcolor: "background.paper",
+        borderColor: "divider",
         boxShadow: "0 10px 28px rgba(23,107,96,.08)",
       }}
     >
@@ -744,7 +744,7 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
               {assistantMessages.map((message) => message.role === "assistant" ? (
                 <AssistantResponse key={message.id} text={message.content} />
               ) : (
-                <Paper key={message.id} sx={{ p: 2, bgcolor: "#f3f8f6", border: "1px solid #dcebe6" }}>
+                <Paper key={message.id} sx={{ p: 2, bgcolor: "action.hover", border: "1px solid", borderColor: "divider" }}>
                   <Typography variant="caption" color="text.secondary">You</Typography>
                   <Typography sx={{ mt: 0.5, whiteSpace: "pre-wrap" }}>{message.content}</Typography>
                 </Paper>
