@@ -1,12 +1,16 @@
 import { Advanced } from "./Advanced";
 import {
   detectSalary,
+  monthPeriod,
+  periodRecords,
   reconcileBalance,
   reconcileMonth,
   summarizeAllTime,
   summarizeMonth,
   type BalanceCheckpoint,
   type MoneySummary,
+  type MonthPeriod,
+  type MonthPeriodMode,
 } from "./money";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -80,6 +84,8 @@ import {
   TableRow,
   TextField,
   ThemeProvider,
+  ToggleButton,
+  ToggleButtonGroup,
   Typography,
   createTheme,
 } from "@mui/material";
@@ -940,11 +946,13 @@ type ChartRow = { category: string; limit: number; spent: number };
 
 function ReportsView({
   month,
+  periodLabel,
   chart,
   summary,
   onCreateBudget,
 }: {
   month: string;
+  periodLabel: string;
   chart: ChartRow[];
   summary: MoneySummary;
   onCreateBudget: () => void;
@@ -973,7 +981,7 @@ function ReportsView({
               <Chip label="MONTHLY INTELLIGENCE" size="small" sx={{ mb: 1.5, color: "white", bgcolor: "rgba(255,255,255,.16)" }} />
               <Typography variant="h4" sx={{ color: "white", mb: 0.75 }}>Your money, decoded.</Typography>
               <Typography sx={{ color: "rgba(255,255,255,.78)" }}>
-                A focused report for {dayjs(`${month}-01`).format("MMMM YYYY")} with the patterns behind your cash flow.
+                A focused report for {periodLabel} with the patterns behind your cash flow.
               </Typography>
             </Box>
             <Box sx={{ minWidth: { sm: 190 }, alignSelf: { sm: "center" }, textAlign: { sm: "right" } }}>
@@ -993,7 +1001,7 @@ function ReportsView({
           {
             label: "Total spending",
             value: money(spending),
-            hint: summary.refunds > 0 ? `Expenses minus ${money(summary.refunds)} refunds` : "All expenses this month",
+            hint: summary.refunds > 0 ? `Expenses minus ${money(summary.refunds)} refunds` : "All expenses in this period",
             background: "linear-gradient(150deg,rgba(212,167,44,.22),rgba(212,167,44,.06))",
           },
           {
@@ -1412,6 +1420,18 @@ function App({
   const [tourOpen, setTourOpen] = useState(false);
   const [tourStep, setTourStep] = useState(0);
   const [month, setMonth] = useState(today().slice(0, 7));
+  // Salary-cycle (default): transactions from the salary credit that
+  // funds the selected month belong to that month. Calendar = 1st–end.
+  const [periodMode, setPeriodMode] = useState<MonthPeriodMode>(() =>
+    localStorage.getItem("fintrack-period-mode") === "calendar"
+      ? "calendar"
+      : "salary-cycle",
+  );
+  const changePeriodMode = (next: MonthPeriodMode | null) => {
+    if (!next) return;
+    setPeriodMode(next);
+    localStorage.setItem("fintrack-period-mode", next);
+  };
   const [recordPage, setRecordPage] = useState(1);
   const [snackbar, setSnackbar] = useState("");
   const [recordsLoading, setRecordsLoading] = useState(false);
@@ -1553,7 +1573,16 @@ function App({
       setForgotLoading(false);
     }
   };
-  const filtered = records.filter((r) => r.date.slice(0, 7) === month);
+  const period: MonthPeriod = monthPeriod(records, month, periodMode);
+  const filtered = periodRecords(records, period);
+  const periodLabel =
+    period.mode === "salary-cycle"
+      ? `${dayjs(`${month}-01`).format("MMMM")} cycle · ${dayjs(period.start).format("DD MMM")} – ${formatDate(period.end)} · from salary credit`
+      : `${dayjs(`${month}-01`).format("MMMM YYYY")} · calendar month`;
+  const periodFallbackNote =
+    periodMode === "salary-cycle" && period.mode === "calendar"
+      ? "No salary credit found for this month, so the calendar month is shown."
+      : "";
   const pageRecords = (page === "Savings goals" ? records : filtered).filter((r) =>
     pages[page]?.includes(r.kind),
   );
@@ -1578,7 +1607,7 @@ function App({
   // Money definitions live in money.ts (tested): available income is the
   // previous month-end salary plus other genuine credits; refunds net
   // against spending; budget remaining is null when no budget exists.
-  const summary = summarizeMonth(records, month);
+  const summary = summarizeMonth(records, month, periodMode);
   const { spending, repayments, budget } = summary;
   // Balance reality check: monthly cards are flow, not balance. All-time
   // totals + checkpoints show how recorded flow compares with the real
@@ -1773,7 +1802,7 @@ function App({
   const trend = Array.from({ length: 6 }, (_, i) => {
     const m = dayjs(`${month}-01`).subtract(5 - i, "month");
     const key = m.format("YYYY-MM");
-    const monthSummary = summarizeMonth(records, key);
+    const monthSummary = summarizeMonth(records, key, periodMode);
     return {
       month: m.format("MMM"),
       Income: monthSummary.availableIncome,
@@ -2622,6 +2651,23 @@ function App({
                 },
               }}
             />
+            <ToggleButtonGroup
+              size="small"
+              exclusive
+              value={periodMode}
+              onChange={(_, next) => changePeriodMode(next)}
+              aria-label="Month period: salary cycle or calendar month"
+              sx={{
+                flexShrink: 0,
+                bgcolor: "background.paper",
+                borderRadius: 3,
+                boxShadow: "0 10px 26px rgba(4,18,30,.12)",
+                "& .MuiToggleButton-root": { px: 1.25, py: 0.85, fontWeight: 700, textTransform: "none" },
+              }}
+            >
+              <ToggleButton value="salary-cycle">Salary cycle</ToggleButton>
+              <ToggleButton value="calendar">Calendar</ToggleButton>
+            </ToggleButtonGroup>
             <Button
               variant="contained"
               startIcon={<AddIcon />}
@@ -2717,7 +2763,8 @@ function App({
                     <Chip label="LIVE MONEY PULSE" size="small" color="secondary" sx={{ mb: 1.25, fontWeight: 800 }} />
                     <Typography variant="h4" sx={{ color: "#fff", position: "relative", zIndex: 1 }}>A calmer view of your money.</Typography>
                     <Typography sx={{ mt: 0.75, color: "rgba(238,246,243,.78)", position: "relative", zIndex: 1 }}>
-                      Your {dayjs(`${month}-01`).format("MMMM")} only — monthly flow, not your bank balance. Built from {filtered.length} recorded transactions.
+                      {periodLabel} — monthly flow, not your bank balance. Built from {filtered.length} recorded transactions.
+                      {periodFallbackNote ? ` ${periodFallbackNote}` : ""}
                     </Typography>
                   </Box>
                   <Box sx={{ textAlign: { sm: "right" } }}>
@@ -2749,14 +2796,14 @@ function App({
               <StatCard
                 label="Borrowed funds"
                 value={summary.borrowed}
-                hint="Loans taken this month — not counted as income"
+                hint="Loans taken in this period — not counted as income"
               />
               <StatCard
                 label="Direct spending"
                 value={spending}
                 warm
                 hint={
-                  (summary.refunds > 0 ? `Expenses minus ${money(summary.refunds)} refunds` : "All expenses this month") +
+                  (summary.refunds > 0 ? `Expenses minus ${money(summary.refunds)} refunds` : "All expenses in this period") +
                   (budget > 0 ? ` · ${Math.round(summary.budgetUsedPct ?? 0)}% of ${money(budget)} budget used` : "")
                 }
               />
@@ -2804,8 +2851,10 @@ function App({
                       <Chip label="Reality check" size="small" color="secondary" sx={{ fontWeight: 800 }} />
                     </Stack>
                     <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75, maxWidth: 720 }}>
-                      The cards above are {dayjs(`${month}-01`).format("MMMM")} only — money in and out
-                      during the month, <strong>not your bank balance</strong>. Your balance is your
+                      The cards above cover the {periodLabel} — money in and out
+                      during that period, <strong>not your bank balance</strong>. The reconciliation
+                      below deliberately uses calendar-month transaction dates instead, so it can be
+                      compared with your bank statement. Your balance is your
                       opening balance plus every credit minus every debit across all months. Enter the
                       balance your bank shows and FinTrack will compare it with what your recorded
                       transactions estimate.
@@ -3238,7 +3287,7 @@ function App({
                   <Box>
                     <Typography variant="h6">Budget vs spending</Typography>
                     <Typography variant="body2" color="text.secondary">
-                      Track where this month’s money is going.
+                      Track where this period’s money is going · {periodLabel}.
                     </Typography>
                   </Box>
                   <Chip label={`${chart.length} categories`} size="small" />
@@ -3317,6 +3366,7 @@ function App({
         ) : showDashboard ? (
           <ReportsView
             month={month}
+            periodLabel={periodLabel}
             chart={chart}
             summary={summary}
             onCreateBudget={() => { setPage("Budgets"); openAiBudget(); }}
@@ -3355,8 +3405,9 @@ function App({
                         <>
                           Your salary of <strong>{money(salaryInfo.amount)}</strong> credited on{" "}
                           <strong>{formatDate(salaryInfo.date)}</strong> funds your {monthName} budget — salary
-                          credited at the end of {previousMonthName} is what you spend in {monthName}. AI will
-                          plan your categories and savings within {money(salaryInfo.amount)}.
+                          credited at the end of {previousMonthName} is what you spend in {monthName}. Every
+                          transaction from {formatDate(salaryInfo.date)} onwards counts as {monthName} in
+                          Salary cycle view. AI will plan your categories and savings within {money(salaryInfo.amount)}.
                         </>
                       ) : (
                         <>
@@ -3410,7 +3461,7 @@ function App({
                   <Typography variant="h6">{page} records</Typography>
                   <Typography variant="body2" color="text.secondary">
                     {recordItems.length} of {pageRecords.length} records
-                    {page === "Savings goals" ? " (all time)" : ` in ${dayjs(`${month}-01`).format("MMMM YYYY")}`}
+                    {page === "Savings goals" ? " (all time)" : ` · ${periodLabel}`}
                   </Typography>
                 </Box>
                 <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>

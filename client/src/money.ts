@@ -7,6 +7,15 @@
 // fallback. A salary credited in the last 10 days of the *selected* month
 // funds next month, so it is not counted again here.
 //
+// Salary-cycle period (default): every transaction from that salary
+// credit date belongs to the month the salary funds — card repayments
+// made on 30/31 Nov right after salary are December transactions, not
+// November ones. The cycle ends the day before the next salary credit
+// (the one funding next month); if that hasn't landed yet it ends on
+// the last day of the selected calendar month. Calendar mode keeps the
+// plain 1st–month-end window. Budget records themselves always belong
+// to their budget month (dated the 1st), in both modes.
+//
 // Available income = that salary + other income credits in the month
 // + remaining genuine credits still classified `credit_review`.
 // Excluded: `transfer_in` (own-money transfers, not income) and
@@ -34,7 +43,23 @@ export type SalaryInfo = {
   source: "previous-month" | "selected-month-early";
 };
 
+export type MonthPeriodMode = "salary-cycle" | "calendar";
+
+export type MonthPeriod = {
+  month: string;
+  /** What the user asked for. */
+  requestedMode: MonthPeriodMode;
+  /** Effective mode: salary-cycle falls back to calendar with no salary. */
+  mode: MonthPeriodMode;
+  start: string; // YYYY-MM-DD inclusive
+  end: string; // YYYY-MM-DD inclusive
+  salary: SalaryInfo | null;
+  /** Next salary credit (funds next month); cycle ends the day before. */
+  nextSalaryDate: string | null;
+};
+
 export type MoneySummary = {
+  period: MonthPeriod;
   salary: SalaryInfo | null;
   salaryAmount: number;
   /** Non-salary income credits in the month (incl. mid-month salary). */
@@ -108,29 +133,91 @@ export const detectSalary = (
   return null;
 };
 
+const addDays = (date: string, days: number): string => {
+  const [y, m, d] = date.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  return dt.toISOString().slice(0, 10);
+};
+
+const monthEndDate = (month: string): string =>
+  `${month}-${String(lastDayOfMonth(month)).padStart(2, "0")}`;
+
+/**
+ * The date window a selected month covers. Salary-cycle (default):
+ * salary credit date → day before next salary credit, or the selected
+ * month's last day when the next salary hasn't landed yet. No salary
+ * detected → calendar month. Calendar mode is always 1st–month-end.
+ */
+export const monthPeriod = (
+  records: MoneyRecord[],
+  month: string,
+  requestedMode: MonthPeriodMode = "salary-cycle",
+): MonthPeriod => {
+  const salary = detectSalary(records, month);
+  const calendar: MonthPeriod = {
+    month,
+    requestedMode,
+    mode: "calendar",
+    start: `${month}-01`,
+    end: monthEndDate(month),
+    salary,
+    nextSalaryDate: null,
+  };
+  if (requestedMode !== "salary-cycle" || !salary) return calendar;
+  const nextSalary = detectSalary(records, shiftMonthKey(month, 1));
+  const nextSalaryDate =
+    nextSalary && nextSalary.date > salary.date ? nextSalary.date : null;
+  return {
+    month,
+    requestedMode,
+    mode: "salary-cycle",
+    start: salary.date,
+    end: nextSalaryDate ? addDays(nextSalaryDate, -1) : monthEndDate(month),
+    salary,
+    nextSalaryDate,
+  };
+};
+
+/** Records belonging to a period: flow records by cycle dates, budget
+ *  records by their budget month (they're dated the 1st of that month,
+ *  which can precede an early-month salary credit). */
+export const periodRecords = <T extends MoneyRecord>(
+  records: T[],
+  period: MonthPeriod,
+): T[] =>
+  records.filter((r) =>
+    r.kind === "budget"
+      ? r.date.slice(0, 7) === period.month
+      : r.date >= period.start && r.date <= period.end,
+  );
+
 export const summarizeMonth = (
   records: MoneyRecord[],
   month: string,
+  mode: MonthPeriodMode = "salary-cycle",
 ): MoneySummary => {
-  const inMonth = records.filter((r) => r.date.slice(0, 7) === month);
+  const period = monthPeriod(records, month, mode);
+  const inMonth = periodRecords(records, period);
   const total = (kind: string) =>
     inMonth.filter((r) => r.kind === kind).reduce((s, r) => s + amountOf(r), 0);
 
-  const salary = detectSalary(records, month);
+  const salary = period.salary;
   const salaryAmount = salary?.amount ?? 0;
   const lastDay = lastDayOfMonth(month);
-  // Income credits in the month, excluding salary that funds another month:
-  // end-of-month salary (next month's money) and the early-month salary
-  // already counted above. A mid-month salary credit is genuine income
-  // for this month and stays in.
+  // Income credits in the period, excluding salary that funds another
+  // month: the funding salary itself (already counted above — in cycle
+  // mode its credit date is inside the period), the next salary, and any
+  // end-of-selected-month salary (next month's money). A mid-cycle
+  // salary-labelled credit is genuine income for this month and stays in.
   const otherIncome = inMonth
     .filter((r) => r.kind === "income")
     .filter((r) => {
       if (!isSalary(r)) return true;
-      const day = Number(r.date.slice(8, 10));
-      if (day > lastDay - 10) return false;
-      if (salary?.source === "selected-month-early" && r.date === salary.date)
+      if (salary && r.date === salary.date) return false;
+      if (period.nextSalaryDate && r.date === period.nextSalaryDate)
         return false;
+      const day = Number(r.date.slice(8, 10));
+      if (r.date.slice(0, 7) === month && day > lastDay - 10) return false;
       return true;
     })
     .reduce((s, r) => s + amountOf(r), 0);
@@ -144,6 +231,7 @@ export const summarizeMonth = (
   const repayments = total("repayment");
   const budget = total("budget");
   return {
+    period,
     salary,
     salaryAmount,
     otherIncome,

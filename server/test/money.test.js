@@ -183,3 +183,94 @@ test("month reconciliation: expected at actual date ignores later rows", () => {
   assert.equal(r.difference, 0);
   assert.equal(r.interpretation, "matched");
 });
+
+import { monthPeriod, periodRecords } from "../../client/src/money.ts";
+
+test("salary cycle: late-Nov repayments after salary count in December", () => {
+  const rows = [
+    rec("income", 89862, "2026-11-30", "Salary", "SALARY"),
+    rec("repayment", 12000, "2026-11-30", "Card payments"),
+    rec("repayment", 8000, "2026-11-30", "Card payments"),
+    rec("expense", 2000, "2026-11-29", "Food & dining"), // before salary: November's
+    rec("repayment", 879, "2026-12-12", "Card payments"),
+    rec("expense", 5000, "2026-12-10", "Groceries"),
+    rec("budget", 60000, "2026-12-01", "All"),
+  ];
+  const period = monthPeriod(rows, "2026-12");
+  assert.equal(period.mode, "salary-cycle");
+  assert.equal(period.start, "2026-11-30");
+  assert.equal(period.end, "2026-12-31"); // next salary not landed yet
+  const s = summarizeMonth(rows, "2026-12");
+  assert.equal(s.repayments, 12000 + 8000 + 879);
+  assert.equal(s.spending, 5000);
+  assert.equal(s.availableIncome, 89862); // funding salary counted once
+  assert.equal(s.budgetRemaining, 60000 - 5000);
+  // Calendar mode keeps the old view: only the ₹879 December repayment.
+  const cal = summarizeMonth(rows, "2026-12", "calendar");
+  assert.equal(cal.period.mode, "calendar");
+  assert.equal(cal.repayments, 879);
+});
+
+test("salary cycle ends day before next salary; next salary excluded", () => {
+  const rows = [
+    rec("income", 89862, "2026-11-30", "Salary"),
+    rec("expense", 1000, "2026-12-30", "Groceries"),
+    rec("income", 91000, "2026-12-31", "Salary"),
+    rec("repayment", 7000, "2026-12-31", "Card payments"), // next cycle
+    rec("expense", 500, "2027-01-05", "Groceries"),
+  ];
+  const period = monthPeriod(rows, "2026-12");
+  assert.equal(period.nextSalaryDate, "2026-12-31");
+  assert.equal(period.end, "2026-12-30");
+  const dec = summarizeMonth(rows, "2026-12");
+  assert.equal(dec.availableIncome, 89862);
+  assert.equal(dec.spending, 1000);
+  assert.equal(dec.repayments, 0);
+  const jan = summarizeMonth(rows, "2027-01");
+  assert.equal(jan.period.start, "2026-12-31");
+  assert.equal(jan.repayments, 7000);
+  assert.equal(jan.availableIncome, 91000);
+});
+
+test("salary cycle: early-month salary fallback starts cycle on credit date", () => {
+  const rows = [
+    rec("expense", 999, "2026-12-01", "Groceries"), // before salary landed
+    rec("income", 80000, "2026-12-02", "Salary"),
+    rec("repayment", 4000, "2026-12-02", "Card payments"),
+    rec("budget", 50000, "2026-12-01", "All"), // budget month still counts
+  ];
+  const period = monthPeriod(rows, "2026-12");
+  assert.equal(period.mode, "salary-cycle");
+  assert.equal(period.start, "2026-12-02");
+  const s = summarizeMonth(rows, "2026-12");
+  assert.equal(s.spending, 0);
+  assert.equal(s.repayments, 4000);
+  assert.equal(s.availableIncome, 80000);
+  assert.equal(s.budget, 50000);
+  assert.equal(periodRecords(rows, period).length, 3);
+});
+
+test("salary cycle: no salary falls back to calendar month", () => {
+  const rows = [rec("expense", 1000, "2026-12-10"), rec("repayment", 500, "2026-11-30", "Card payments")];
+  const period = monthPeriod(rows, "2026-12");
+  assert.equal(period.requestedMode, "salary-cycle");
+  assert.equal(period.mode, "calendar");
+  assert.equal(period.start, "2026-12-01");
+  assert.equal(period.end, "2026-12-31");
+  assert.equal(summarizeMonth(rows, "2026-12").repayments, 0);
+});
+
+test("salary cycle: year rollover Dec salary funds January", () => {
+  const rows = [
+    rec("income", 90000, "2026-12-31", "Salary"),
+    rec("repayment", 6000, "2026-12-31", "Card payments"),
+    rec("expense", 3000, "2027-01-15", "Groceries"),
+    rec("income", 92000, "2027-01-31", "Salary"),
+  ];
+  const period = monthPeriod(rows, "2027-01");
+  assert.equal(period.start, "2026-12-31");
+  assert.equal(period.end, "2027-01-30");
+  const s = summarizeMonth(rows, "2027-01");
+  assert.equal(s.repayments, 6000);
+  assert.equal(s.availableIncome, 90000);
+});
