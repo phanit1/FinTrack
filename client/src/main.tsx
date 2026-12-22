@@ -1,4 +1,7 @@
 import { Advanced } from "./Advanced";
+import { DictationButton, VoiceCommandDialog, useVoiceLanguage } from "./Voice";
+import type { VoiceCommand } from "./voice";
+import MicIcon from "@mui/icons-material/Mic";
 import {
   detectSalary,
   monthPeriod,
@@ -1441,6 +1444,18 @@ function App({
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [edit, setEdit] = useState<Entry | null>(null);
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  // Voice draft provenance shown in the record dialog preview; cleared
+  // whenever the dialog closes. Voice never saves directly.
+  const [voicePreview, setVoicePreview] = useState<{
+    transcript: string;
+    uncertain: string[];
+    notes: string[];
+  } | null>(null);
+  const { lang: voiceLang } = useVoiceLanguage();
+  useEffect(() => {
+    if (!edit) setVoicePreview(null);
+  }, [edit]);
   const [aiBudgetOpen, setAiBudgetOpen] = useState(false);
   const [aiConsent, setAiConsent] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
@@ -2164,6 +2179,28 @@ function App({
     }
   };
 
+  const handleVoiceCommand = (command: VoiceCommand) => {
+    setVoiceOpen(false);
+    if (command.action === "record") {
+      setVoicePreview({
+        transcript: command.transcript,
+        uncertain: command.uncertain,
+        notes: command.notes,
+      });
+      setEdit({ ...empty(command.draft.kind), ...command.draft });
+      setSnackbar("Voice draft ready — check the highlighted fields, then save");
+    } else if (command.action === "navigate") {
+      setPage(command.page);
+      setSnackbar(`Opened ${command.page}`);
+    } else if (command.action === "search") {
+      pendingRecordFilter.current = { search: command.query, kind: "All" };
+      setSearch(command.query);
+      setFilterKind("All");
+      setPage("Transactions");
+      setSnackbar(`Searching transactions for “${command.query}”`);
+    }
+  };
+
   if (sessionLoading)
     return (
       <Box sx={{ minHeight: "100vh", display: "grid", placeItems: "center", p: 3 }}>
@@ -2668,6 +2705,14 @@ function App({
               <ToggleButton value="salary-cycle">Salary cycle</ToggleButton>
               <ToggleButton value="calendar">Calendar</ToggleButton>
             </ToggleButtonGroup>
+            <Button
+              variant="outlined"
+              startIcon={<MicIcon />}
+              onClick={() => setVoiceOpen(true)}
+              sx={{ display: { xs: "none", sm: "inline-flex" }, flexShrink: 0 }}
+            >
+              Voice
+            </Button>
             <Button
               variant="contained"
               startIcon={<AddIcon />}
@@ -3483,6 +3528,13 @@ function App({
                     Export CSV
                   </Button>
                   <Button
+                    variant="outlined"
+                    startIcon={<MicIcon />}
+                    onClick={() => setVoiceOpen(true)}
+                  >
+                    {page === "Credit cards" ? "Add card by voice" : "Add by voice"}
+                  </Button>
+                  <Button
                     variant="contained"
                     startIcon={<AddIcon />}
                     onClick={() =>
@@ -3510,6 +3562,15 @@ function App({
                     startAdornment: (
                       <InputAdornment position="start">
                         <SearchIcon fontSize="small" />
+                      </InputAdornment>
+                    ),
+                    endAdornment: (
+                      <InputAdornment position="end">
+                        <DictationButton
+                          lang={voiceLang}
+                          label="Dictate search"
+                          onText={(text) => setSearch(text.replace(/\.$/, ""))}
+                        />
                       </InputAdornment>
                     ),
                   }}
@@ -3683,6 +3744,23 @@ function App({
           </Stack>
         )}
       </Box>
+      <Fab
+        aria-label="Voice command"
+        title="Voice command — add a transaction or card by speaking"
+        onClick={() => setVoiceOpen(true)}
+        sx={{
+          position: "fixed",
+          right: { xs: 16, md: 28 },
+          bottom: { xs: 152, md: 96 },
+          zIndex: 1200,
+          color: "#fff",
+          background: "linear-gradient(120deg,#0b8f6e 0%,#0ea5a4 52%,#d4a72c 130%)",
+          boxShadow: "0 16px 36px rgba(11,143,110,.45)",
+          "&:hover": { filter: "brightness(1.07)" },
+        }}
+      >
+        <MicIcon />
+      </Fab>
       <Fab
         color="primary"
         aria-label="Quick add expense"
@@ -4334,6 +4412,23 @@ function App({
         {edit && (
           <DialogContent>
             <Stack spacing={2} sx={{ pt: 1 }}>
+              {voicePreview && (
+                <Alert severity={voicePreview.uncertain.length ? "warning" : "success"}>
+                  <Typography variant="body2">
+                    Heard: “{voicePreview.transcript}”
+                  </Typography>
+                  <Typography variant="body2">
+                    {voicePreview.uncertain.length
+                      ? `Please check the highlighted field(s): ${voicePreview.uncertain.join(", ")}. Nothing is saved until you tap Save record.`
+                      : "Check the details below, then tap Save record. Nothing is saved yet."}
+                  </Typography>
+                  {voicePreview.notes.map((note) => (
+                    <Typography key={note} variant="caption" display="block">
+                      {note}
+                    </Typography>
+                  ))}
+                </Alert>
+              )}
               <TextField
                 select
                 label="Type"
@@ -4349,7 +4444,30 @@ function App({
               <TextField
                 label="Description"
                 value={edit.label}
+                error={!!voicePreview?.uncertain.includes("label")}
+                helperText={
+                  voicePreview?.uncertain.includes("label")
+                    ? "Voice was unsure of the description — please check it."
+                    : undefined
+                }
                 onChange={(e) => setEdit({ ...edit, label: e.target.value })}
+                InputProps={{
+                  endAdornment: (
+                    <InputAdornment position="end">
+                      <DictationButton
+                        lang={voiceLang}
+                        label="Dictate description"
+                        onText={(text) =>
+                          setEdit((current) =>
+                            current
+                              ? { ...current, label: text.replace(/\.$/, "") }
+                              : current,
+                          )
+                        }
+                      />
+                    </InputAdornment>
+                  ),
+                }}
               />
               <Autocomplete
                 freeSolo
@@ -4361,7 +4479,12 @@ function App({
                   <TextField
                     {...params}
                     label="Category (pick or type your own)"
-                    helperText="Custom categories are saved with the record and appear here next time."
+                    error={!!voicePreview?.uncertain.includes("category")}
+                    helperText={
+                      voicePreview?.uncertain.includes("category")
+                        ? "Voice could not guess a category — pick one, or use Suggest category with AI below."
+                        : "Custom categories are saved with the record and appear here next time."
+                    }
                   />
                 )}
               />
@@ -4424,6 +4547,12 @@ function App({
                 label={edit.kind === "goal" ? "Target amount" : "Amount"}
                 type="number"
                 value={edit.amount}
+                error={!!voicePreview?.uncertain.includes("amount")}
+                helperText={
+                  voicePreview?.uncertain.includes("amount")
+                    ? "No amount was heard — type it here. Voice never guesses amounts."
+                    : undefined
+                }
                 onChange={(e) => setEdit({ ...edit, amount: e.target.value })}
                 InputProps={{
                   startAdornment: <InputAdornment position="start">₹</InputAdornment>,
@@ -4490,6 +4619,12 @@ function App({
           </Button>
         </DialogActions>
       </Dialog>
+      <VoiceCommandDialog
+        open={voiceOpen}
+        onClose={() => setVoiceOpen(false)}
+        month={month}
+        onCommand={handleVoiceCommand}
+      />
       <Dialog
         open={tourOpen}
         onClose={() => closeTour()}

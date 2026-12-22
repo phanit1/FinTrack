@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from "react";
 import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
+import { DictationButton, useVoiceLanguage } from "./Voice";
+import { InputAdornment } from "@mui/material";
 import {
   Alert,
   Box,
@@ -175,6 +177,7 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
   const [closingBalanceSaved, setClosingBalanceSaved] = useState(false);
   const [importPage, setImportPage] = useState(1);
   const [question, setQuestion] = useState("");
+  const { lang: voiceLang } = useVoiceLanguage();
   const [answer, setAnswer] = useState("");
   const [assistantSessions, setAssistantSessions] = useState<AssistantSession[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState("");
@@ -1031,6 +1034,19 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
             placeholder="How can I reduce my discretionary spending? Mention a specific month or category when useful."
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
+            InputProps={{
+              endAdornment: (
+                <InputAdornment position="end" sx={{ alignSelf: "flex-start", mt: 1 }}>
+                  <DictationButton
+                    lang={voiceLang}
+                    label="Dictate your question"
+                    onText={(text) =>
+                      setQuestion((current) => (current ? `${current} ${text}` : text))
+                    }
+                  />
+                </InputAdornment>
+              ),
+            }}
           />
           <Typography component="label" variant="body2">
             <input
