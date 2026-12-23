@@ -534,3 +534,125 @@ export function aiProviderError({ provider = "Gemini", status = 0, providerMessa
       : `${provider} request failed${status ? ` (${status})` : ""}${modelPart}. Please try again later.`,
   };
 }
+
+// --- Voice transcription (iPhone/Safari recording fallback) ---
+// iOS Safari has no SpeechRecognition but does have MediaRecorder, so the
+// client records a short clip and the server transcribes it with Gemini
+// audio inlineData. These helpers are pure so validation and request
+// building are unit-tested without a network or API key. Audio is never
+// stored or logged; only the transcript is returned to the client.
+export const transcribeLanguages = ["en-IN", "hi-IN", "te-IN"];
+export const transcribeLanguageNames = {
+  "en-IN": "Indian English",
+  "hi-IN": "Hindi",
+  "te-IN": "Telugu",
+};
+// Base types only; codec parameters (e.g. audio/webm;codecs=opus) are
+// stripped before the allowlist check.
+export const transcribeMimeTypes = [
+  "audio/mp4",
+  "audio/m4a",
+  "audio/webm",
+  "audio/ogg",
+  "audio/wav",
+  "audio/mpeg",
+  "audio/aac",
+];
+// 1.2 MB of audio is ~1.6 MB of base64, inside the server's 2 MB JSON
+// body limit with room for the rest of the payload. A 30 s clip at
+// speech bitrates is far smaller; anything bigger is not a voice command.
+export const MAX_TRANSCRIBE_AUDIO_BYTES = 1_200_000;
+
+export function normaliseTranscribeMime(mimeType) {
+  if (typeof mimeType !== "string") return null;
+  const base = mimeType.split(";")[0].trim().toLowerCase();
+  return transcribeMimeTypes.includes(base) ? base : null;
+}
+
+// Gemini audio inlineData wants audio/m4a for Safari's audio/mp4
+// recordings; other allowlisted types pass through unchanged.
+export function geminiAudioMime(mimeType) {
+  const base = normaliseTranscribeMime(mimeType);
+  if (!base) return null;
+  return base === "audio/mp4" ? "audio/m4a" : base;
+}
+
+export function validateTranscribeRequest(body) {
+  const { audioBase64, mimeType, language } = body || {};
+  const lang = language === undefined || language === "" ? "en-IN" : language;
+  if (!transcribeLanguages.includes(lang))
+    return {
+      ok: false,
+      status: 400,
+      error: `Unsupported voice language. Use one of: ${transcribeLanguages.join(", ")}.`,
+    };
+  const baseMime = normaliseTranscribeMime(mimeType);
+  if (!baseMime)
+    return {
+      ok: false,
+      status: 400,
+      error: `Unsupported audio format (${typeof mimeType === "string" && mimeType ? mimeType.split(";")[0].slice(0, 60) : "none"}). Supported: ${transcribeMimeTypes.join(", ")}.`,
+    };
+  if (
+    typeof audioBase64 !== "string" ||
+    audioBase64.length === 0 ||
+    audioBase64.length % 4 !== 0 ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(audioBase64)
+  )
+    return { ok: false, status: 400, error: "Audio data is missing or not valid base64." };
+  const padding = audioBase64.endsWith("==") ? 2 : audioBase64.endsWith("=") ? 1 : 0;
+  const audioBytes = (audioBase64.length / 4) * 3 - padding;
+  if (audioBytes > MAX_TRANSCRIBE_AUDIO_BYTES)
+    return {
+      ok: false,
+      status: 413,
+      error: `Recording is too large (${(audioBytes / 1_000_000).toFixed(1)} MB; limit ${(MAX_TRANSCRIBE_AUDIO_BYTES / 1_000_000).toFixed(1)} MB). Keep voice commands under about 30 seconds and try again.`,
+    };
+  if (audioBytes < 100)
+    return { ok: false, status: 400, error: "Recording was empty or too short. Tap the mic and speak, then tap stop." };
+  return {
+    ok: true,
+    audioBase64,
+    mimeType: baseMime,
+    geminiMimeType: geminiAudioMime(baseMime),
+    language: lang,
+    audioBytes,
+  };
+}
+
+export function transcribePrompt(language) {
+  const name = transcribeLanguageNames[language] || "Indian English";
+  return (
+    `Transcribe this audio verbatim. The speaker is using ${name} (${language}); ` +
+    "they may mix in English words, Indian merchant/app names, and amounts such as " +
+    "\"500 rupees\", \"2 lakh\" or \"five hundred\" — preserve numbers and amounts exactly as spoken. " +
+    "Output ONLY the transcript text: no quotes, no labels, no explanation, no translation. " +
+    "If there is no intelligible speech, output nothing at all."
+  );
+}
+
+// Request body for Gemini generateContent with the clip as inlineData.
+export function geminiTranscribeRequest({ audioBase64, mimeType, language }) {
+  return {
+    contents: [
+      {
+        role: "user",
+        parts: [
+          { text: transcribePrompt(language) },
+          { inlineData: { mimeType: geminiAudioMime(mimeType), data: audioBase64 } },
+        ],
+      },
+    ],
+    generationConfig: { maxOutputTokens: 500, temperature: 0 },
+  };
+}
+
+// The model is told to output the transcript only; strip stray wrapping
+// quotes/labels defensively and treat "no speech" style replies as empty.
+export function cleanTranscript(text) {
+  let out = String(text ?? "").trim();
+  out = out.replace(/^(transcript|transcription)\s*:\s*/i, "").trim();
+  if (out.length >= 2 && /^["“].*["”]$/.test(out)) out = out.slice(1, -1).trim();
+  if (/^(no speech|no intelligible speech|silence|\[.*\])\.?$/i.test(out)) return "";
+  return out;
+}
