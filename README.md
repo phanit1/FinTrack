@@ -74,3 +74,32 @@ AI assistant uses OpenAI with explicit consent and six-month category aggregates
 - Commands are parsed locally (`client/src/voice.ts`, unit-tested in `server/test/voice.test.js`): expenses, income/salary, transfers in/out, refunds, borrowing, credit-card creation ("Add credit card HDFC limit 2 lakh due date 5th" — limit saved as the card amount, due/closing day noted for Billing cycles), card repayments, EMIs, insurance, budgets (dated the 1st of the selected month), goals, plus "Show reports" navigation and "Search Swiggy". Amounts accept digits, commas, k/lakh/crore, English number words and basic Hinglish/Telugu words; dates accept today/yesterday/tomorrow and "15 December".
 - Safety: a voice command only ever produces a draft in the normal record dialog with the transcript shown and uncertain fields (missing amount, guessed category/label) highlighted. Amounts are never guessed — a missing amount stays empty and Save stays disabled. Nothing auto-saves.
 - Browser limits, honestly: Chrome/Edge on desktop and Android use built-in speech recognition (converted by the browser vendor's service, Google for Chrome; FinTrack stores no audio and sends nothing to Gemini). iOS Safari has no speech recognition, so there the recording is sent to the FinTrack server and transcribed by Google Gemini — the dialog says so plainly. Browsers with neither (or denied mic permission) fall back to typing the same command (identical parser). Transcription needs the server online and Gemini quota; errors are shown verbatim.
+
+## Universal statement import
+Statement import accepts PDF, XLS, XLSX, CSV, TSV and TXT (up to 10 MB) and
+auto-detects the issuer and layout: ICICI, SBI, SBI Card, HDFC (bank and
+card), Axis, Kotak and other banks, plus Paytm/PhonePe/Google Pay UPI and
+wallet statements and generic layouts. Header rows are found by column
+synonyms (Date/Txn Date, Description/Narration/Particulars, Debit/
+Withdrawal, Credit/Deposit, Amount, Balance, Type, Ref/UTR), so preamble
+rows, footer totals, multi-line narrations, Dr/Cr suffixes, parentheses
+negatives, ₹/comma amounts, separate debit/credit columns, single signed
+amounts and amount+type columns are handled. Credit-card statements map
+purchases to expenses, payments received to repayments, refunds to refunds
+and fees/interest/EMI to their categories; wallet statements map paid/
+received rows by direction.
+
+Preview shows the detected issuer/format, credit/debit totals, closing
+balance (bank statements only — a card's amount due is never offered as a
+bank-balance checkpoint), balance/total reconciliation warnings, rows that
+could not be read (with reasons, never silently dropped), and possible
+duplicates against existing records and within the file (flagged and
+unselected). Rows are editable/selectable and nothing is saved until the
+user confirms; AI categorisation then works on the preview as before.
+
+Password-protected PDFs/spreadsheets prompt for the password in the UI; it
+is used only to parse that upload and is never stored or logged (if the
+parser cannot decrypt a file, unlock it and re-upload). Scanned/image PDFs
+with no readable text are sent to Gemini for extraction ONLY after explicit
+consent in the import UI, using the existing GEMINI_API_KEY; extracted rows
+are strictly re-validated and labelled for careful review.

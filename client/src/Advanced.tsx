@@ -176,6 +176,14 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
   const [closingBalance, setClosingBalance] = useState<{ amount: number; date: string } | null>(null);
   const [closingBalanceSaved, setClosingBalanceSaved] = useState(false);
   const [importPage, setImportPage] = useState(1);
+  const [importMeta, setImportMeta] = useState<any>(null);
+  const [importRejected, setImportRejected] = useState<any[]>([]);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [needsPassword, setNeedsPassword] = useState(false);
+  const [needsAiConsent, setNeedsAiConsent] = useState(false);
+  const [statementPassword, setStatementPassword] = useState("");
+  const [aiExtractConsent, setAiExtractConsent] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
   const [question, setQuestion] = useState("");
   const { lang: voiceLang } = useVoiceLanguage();
   const [answer, setAnswer] = useState("");
@@ -312,6 +320,55 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
       void api("/categorize/learn", "POST", { rules: valid.slice(start, start + 200) }).catch(
         () => undefined,
       );
+    }
+  };
+
+  const uploadStatement = async (file: File, extra: { password?: string; aiConsent?: boolean } = {}) => {
+    if (file.size > 10 * 1024 * 1024) {
+      setError("Files must be 10 MB or smaller.");
+      return;
+    }
+    setImportFile(file);
+    setOperationLoading(true);
+    setError("");
+    setMessage("");
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      if (extra.password) form.append("password", extra.password);
+      if (extra.aiConsent) form.append("aiConsent", "true");
+      const data = await api("/import/preview", "POST", form);
+      setImportWarning(data.warning || "");
+      setNeedsPassword(Boolean(data.needsPassword));
+      setNeedsAiConsent(Boolean(data.needsAiConsent));
+      if (data.needsPassword || data.needsAiConsent) {
+        setRows([]);
+        setImportMeta(null);
+        return;
+      }
+      const previewRows = (data.rows || []).map((row: any) => ({
+        ...row,
+        _selected: !row.duplicate,
+      }));
+      setRows(previewRows);
+      setImportMeta(data);
+      setImportRejected(data.rejected || []);
+      setClosingBalance(data.closingBalance || null);
+      setClosingBalanceSaved(false);
+      setImportAiConsent(false);
+      setAiExtractConsent(false);
+      setStatementPassword("");
+      setImportPage(1);
+      if (!previewRows.length)
+        setError("No transactions could be detected in that file. Try downloading the statement again as XLSX, CSV or PDF from your bank/card app.");
+      else
+        setMessage(
+          `Detected ${data.issuer || "statement"} (${data.format || "file"}): ${previewRows.length} transactions ready for review. Nothing is saved until you confirm.`,
+        );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setOperationLoading(false);
     }
   };
   const categoriseImportRows = async () => {
@@ -671,54 +728,149 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
       {page === "Statement import" && (
         <Section
           title="Import a statement"
-          description="Upload a supported file, review every row, then confirm the import."
+          description="Upload any statement — bank, credit card or UPI/wallet — review every row, then confirm the import."
         >
           <Alert severity="info">
-            Supports ICICI-style XLS/XLSX/CSV and text PDFs with explicit DR/CR
-            rows. Credits are not necessarily income. Existing transactions with
-            the same date, type, amount and description are skipped automatically.
+            Supports PDF, XLS, XLSX, CSV, TSV and TXT from ICICI, SBI, SBI Card,
+            HDFC, Axis, Kotak, Paytm, PhonePe, Google Pay and most other banks.
+            The issuer and layout are detected automatically; credits are not
+            necessarily income, and possible duplicates are flagged and
+            unselected. Nothing is saved until you confirm.
           </Alert>
           {importWarning && <Alert severity="warning" onClose={() => setImportWarning("")}>{importWarning}</Alert>}
-          <Button
-            component="label"
+          <Paper
             variant="outlined"
-            sx={{ alignSelf: "flex-start" }}
+            onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOver(false);
+              const file = e.dataTransfer.files?.[0];
+              if (file) void uploadStatement(file);
+            }}
+            sx={{
+              p: 3, textAlign: "center", borderStyle: "dashed",
+              borderColor: dragOver ? "primary.main" : "divider",
+              bgcolor: dragOver ? "action.hover" : "transparent",
+            }}
           >
-            Choose statement file
-            <input
-              hidden
-              type="file"
-              accept=".pdf,.xlsx,.xls,.csv"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) {
-                  if (file.size > 5 * 1024 * 1024) {
-                    setError("Files must be 5 MB or smaller.");
+            <Stack spacing={1.5} alignItems="center">
+              <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+                Drag &amp; drop your statement here
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                PDF · XLS · XLSX · CSV · TSV · TXT — up to 10 MB
+                {importFile ? ` · Last file: ${importFile.name}` : ""}
+              </Typography>
+              <Button component="label" variant="contained" disabled={operationLoading}>
+                {operationLoading ? "Reading statement…" : "Choose statement file"}
+                <input
+                  hidden
+                  type="file"
+                  accept=".pdf,.xlsx,.xls,.csv,.tsv,.txt"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
                     e.target.value = "";
-                    return;
-                  }
-                  run(async () => {
-                    const form = new FormData();
-                    form.append("file", file);
-                    const data = await api("/import/preview", "POST", form);
-                    setRows(data.rows);
-                    setClosingBalance(data.closingBalance || null);
-                    setClosingBalanceSaved(false);
-                    setImportAiConsent(false);
-                    setImportWarning(data.warning || "");
-                    setImportPage(1);
-                    if (!data.rows.length)
-                      throw Error("No supported rows found");
-                  });
+                    if (file) void uploadStatement(file);
+                  }}
+                />
+              </Button>
+            </Stack>
+          </Paper>
+          {needsPassword && importFile && (
+            <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ sm: "center" }}>
+              <TextField
+                label="Statement password"
+                type="password"
+                value={statementPassword}
+                autoComplete="off"
+                helperText="Used only to read this file. Never stored or logged."
+                onChange={(e) => setStatementPassword(e.target.value)}
+                sx={{ flex: 1 }}
+              />
+              <Button
+                variant="contained"
+                disabled={!statementPassword || operationLoading}
+                onClick={() => void uploadStatement(importFile, { password: statementPassword })}
+              >
+                Unlock &amp; read
+              </Button>
+            </Stack>
+          )}
+          {needsAiConsent && importFile && (
+            <Stack spacing={1}>
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    checked={aiExtractConsent}
+                    onChange={(e) => setAiExtractConsent(e.target.checked)}
+                  />
                 }
-              }}
-            />
-          </Button>
+                label="I agree to send this PDF to Gemini AI (using my existing key) to extract its transactions for preview. I will review every row before importing."
+              />
+              <Button
+                variant="contained"
+                sx={{ alignSelf: "flex-start" }}
+                disabled={!aiExtractConsent || operationLoading}
+                startIcon={operationLoading ? <CircularProgress size={18} color="inherit" /> : <AutoAwesomeIcon />}
+                onClick={() => void uploadStatement(importFile, { aiConsent: true })}
+              >
+                {operationLoading ? "Extracting with Gemini…" : "Extract with Gemini AI"}
+              </Button>
+            </Stack>
+          )}
           {rows.length > 0 && (
             <>
               <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
                 {rows.length} rows ready for review
+                {importMeta?.issuer ? ` — ${importMeta.issuer}` : ""}
+                {importMeta?.statementType ? ` (${importMeta.statementType === "card" ? "credit card" : importMeta.statementType})` : ""}
               </Typography>
+              {importMeta?.summary && (
+                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                  <Chip label={`${importMeta.summary.count} transactions`} />
+                  <Chip color="success" variant="outlined" label={`${importMeta.summary.creditCount} credits · ₹${Number(importMeta.summary.creditTotal).toLocaleString("en-IN")}`} />
+                  <Chip color="error" variant="outlined" label={`${importMeta.summary.debitCount} debits · ₹${Number(importMeta.summary.debitTotal).toLocaleString("en-IN")}`} />
+                  {importMeta.summary.duplicateCount > 0 && (
+                    <Chip color="warning" label={`${importMeta.summary.duplicateCount} possible duplicates`} />
+                  )}
+                  {importMeta.summary.rejectedCount > 0 && (
+                    <Chip color="warning" variant="outlined" label={`${importMeta.summary.rejectedCount} rows could not be read`} />
+                  )}
+                  {importMeta.summary.reconciliation && (
+                    <Chip
+                      color={importMeta.summary.reconciliation.matches ? "success" : "warning"}
+                      variant="outlined"
+                      label={importMeta.summary.reconciliation.matches ? "Balance reconciles ✓" : "Balance does not reconcile"}
+                    />
+                  )}
+                </Stack>
+              )}
+              {importRejected.length > 0 && (
+                <Alert severity="warning">
+                  <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                    Rows that could not be read (not imported):
+                  </Typography>
+                  {importRejected.slice(0, 10).map((r: any, i: number) => (
+                    <Typography key={i} variant="caption" display="block">
+                      Row {r.row}: {r.reason}{r.text ? ` — ${r.text}` : ""}
+                    </Typography>
+                  ))}
+                  {importRejected.length > 10 && (
+                    <Typography variant="caption" display="block">
+                      …and {importRejected.length - 10} more.
+                    </Typography>
+                  )}
+                </Alert>
+              )}
+              <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                <Typography variant="body2">
+                  {rows.filter((r) => r._selected !== false).length} of {rows.length} selected
+                </Typography>
+                <Button size="small" onClick={() => setRows(rows.map((r) => ({ ...r, _selected: true })))}>Select all</Button>
+                <Button size="small" onClick={() => setRows(rows.map((r) => ({ ...r, _selected: false })))}>Select none</Button>
+                <Button size="small" onClick={() => setRows(rows.map((r) => ({ ...r, _selected: !r.duplicate })))}>Exclude duplicates</Button>
+              </Stack>
               {closingBalance && (
                 <Alert
                   severity="success"
@@ -819,7 +971,20 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
                       <Stack
                         direction={{ xs: "column", md: "row" }}
                         spacing={1}
+                        alignItems={{ md: "center" }}
                       >
+                        <Checkbox
+                          checked={row._selected !== false}
+                          onChange={(e) => updateRow(rowIndex, { _selected: e.target.checked })}
+                          inputProps={{ "aria-label": "Include this transaction" }}
+                        />
+                        {row.duplicate && (
+                          <Chip
+                            size="small"
+                            color="warning"
+                            label={row.duplicate === "existing" ? "Already in FinTrack?" : "Duplicate in file?"}
+                          />
+                        )}
                         <TextField
                           label="Date"
                           value={row.date}
@@ -942,17 +1107,18 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
               <Button
                 variant="contained"
                 sx={{ alignSelf: "flex-start" }}
-                disabled={operationLoading || importAiLoading || rows.length === 0}
+                disabled={operationLoading || importAiLoading || rows.filter((r) => r._selected !== false).length === 0}
                 startIcon={operationLoading ? <CircularProgress size={18} color="inherit" /> : undefined}
                 onClick={() =>
                   run(async () => {
-                    const learnRules = rows
+                    const selectedRows = rows.filter((row) => row._selected !== false);
+                    const learnRules = selectedRows
                       .filter((row) => row._aiCategorised || row._manualCategory)
                       .map((row) => ({ label: row.label, category: row.category, kind: row.kind }));
-                    const cleanRows = rows.map((row) =>
+                    const cleanRows = selectedRows.map((row) =>
                       Object.fromEntries(
                         Object.entries(row).filter(
-                          ([key]) => !key.startsWith("_") && key !== "balance",
+                          ([key]) => !key.startsWith("_") && !["balance", "duplicate", "direction"].includes(key),
                         ),
                       ),
                     );
@@ -964,7 +1130,7 @@ export function Advanced({ page, month, api, refresh }: AdvancedProps) {
                   })
                 }
               >
-                {operationLoading ? "Importing…" : "Confirm reviewed transactions"}
+                {operationLoading ? "Importing…" : `Confirm ${rows.filter((r) => r._selected !== false).length} reviewed transactions`}
               </Button>
             </>
           )}
